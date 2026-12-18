@@ -13,6 +13,7 @@ use gtk::prelude::*;
 
 use crate::settings::{self, FontParts, Settings};
 use crate::storage::{self, Notebook, HOME_PAGE};
+use crate::updater::{self, CheckResult};
 
 const APP_ID: &str = "io.github.Triqstr.MyTXT";
 
@@ -76,6 +77,10 @@ fn name_popover(placeholder: &str, button_label: &str) -> (gtk::Popover, gtk::En
 }
 
 fn build_window(app: &gtk::Application) {
+    // The icon installed by the .deb (my-txt.svg, renamed to the app id).
+    // GTK is running by now, which this call needs.
+    gtk::Window::set_default_icon_name(APP_ID);
+
     // Only one window: a second launch just brings the first one forward.
     if let Some(win) = app.active_window() {
         win.present();
@@ -886,6 +891,128 @@ impl Ui {
         hint.add_css_class("dim-label");
         grid.attach(&hint, 0, 5, 2, 1);
 
+        // Updates.
+        let update_status = gtk::Label::builder()
+            .label(format!("You have version {}", updater::CURRENT_VERSION))
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(40)
+            .build();
+        let check_button = gtk::Button::with_label("Check for updates");
+        let install_button = gtk::Button::with_label("Install update");
+        install_button.add_css_class("suggested-action");
+        install_button.set_visible(false);
+        let found: Rc<RefCell<Option<updater::Release>>> = Rc::new(RefCell::new(None));
+        {
+            let (status, install, found) = (update_status.clone(), install_button.clone(), found.clone());
+            let ui = self.clone();
+            check_button.connect_clicked(move |button| {
+                let include_tests = ui.settings.borrow().test_updates;
+                button.set_sensitive(false);
+                status.set_text("Checking GitHub…");
+                let (button, status, install, found) = (button.clone(), status.clone(), install.clone(), found.clone());
+                glib::spawn_future_local(async move {
+                    let result = gio::spawn_blocking(move || updater::check(include_tests))
+                        .await
+                        .unwrap_or_else(|_| Err("The check stopped unexpectedly".into()));
+                    button.set_sensitive(true);
+                    match result {
+                        Ok(CheckResult::UpToDate { latest }) => {
+                            status.set_text(&format!(
+                                "You're up to date (version {}; newest on GitHub is {latest}).",
+                                updater::CURRENT_VERSION
+                            ));
+                        }
+                        Ok(CheckResult::NewVersion(release)) => {
+                            let kind = if release.version.is_test() { "Test version" } else { "Version" };
+                            status.set_text(&format!(
+                                "{kind} {} is available (you have {}).",
+                                release.tag,
+                                updater::CURRENT_VERSION
+                            ));
+                            install.set_label(&format!("Install {}", release.tag));
+                            install.set_visible(true);
+                            *found.borrow_mut() = Some(release);
+                        }
+                        Err(e) => status.set_text(&e),
+                    }
+                });
+            });
+        }
+        {
+            let (status, check, found) = (update_status.clone(), check_button.clone(), found.clone());
+            let ui = self.clone();
+            install_button.connect_clicked(move |button| {
+                let Some(release) = found.borrow().clone() else { return };
+                ui.save();
+                button.set_sensitive(false);
+                check.set_sensitive(false);
+                status.set_text(&format!("Downloading {}…", release.deb_name));
+                let (button, check, status) = (button.clone(), check.clone(), status.clone());
+                glib::spawn_future_local(async move {
+                    let rel = release.clone();
+                    let deb = gio::spawn_blocking(move || updater::download(&rel))
+                        .await
+                        .unwrap_or_else(|_| Err("The download stopped unexpectedly".into()));
+                    let deb = match deb {
+                        Ok(d) => d,
+                        Err(e) => {
+                            status.set_text(&e);
+                            button.set_sensitive(true);
+                            check.set_sensitive(true);
+                            return;
+                        }
+                    };
+                    status.set_text("Installing… enter your password in the box that appears.");
+                    let path = deb.clone();
+                    let result = gio::spawn_blocking(move || updater::install(&path))
+                        .await
+                        .unwrap_or_else(|_| Err("The install stopped unexpectedly".into()));
+                    if let Some(dir) = deb.parent() {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    match result {
+                        Ok(()) => {
+                            status.set_text(&format!(
+                                "Updated to {}. Close and reopen My TXT to start using it.",
+                                release.tag
+                            ));
+                            button.set_visible(false);
+                        }
+                        Err(e) => {
+                            status.set_text(&e);
+                            button.set_sensitive(true);
+                        }
+                    }
+                    check.set_sensitive(true);
+                });
+            });
+        }
+        let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        update_buttons.append(&check_button);
+        update_buttons.append(&install_button);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 6, 2, 1);
+        grid.attach(&label("Updates"), 0, 7, 1, 1);
+        grid.attach(&update_buttons, 1, 7, 1, 1);
+        // Test versions: for trying out changes from Develop before they reach master.
+        let tests = gtk::Switch::builder()
+            .active(current.test_updates)
+            .halign(gtk::Align::Start)
+            .tooltip_text("Also offer test versions (GitHub pre-releases), such as v0.4.1-beta.1")
+            .build();
+        {
+            let ui = self.clone();
+            let install = install_button.clone();
+            tests.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.test_updates = on);
+                install.set_visible(false); // the earlier answer may no longer apply
+            });
+        }
+        grid.attach(&label("Get test versions"), 0, 8, 1, 1);
+        grid.attach(&tests, 1, 8, 1, 1);
+        grid.attach(&update_status, 0, 9, 2, 1);
+
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
         {
@@ -910,7 +1037,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 6, 2, 1);
+        grid.attach(&buttons, 0, 10, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

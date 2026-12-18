@@ -17,9 +17,107 @@ this one, or else a top-level page. If none exists, it makes a new sub-page.
 
 ## Status
 
-Step 3 of 4: sub-pages, links, autosave, search, Back, and Settings
-(fonts, dark mode, start maximized or full screen).
-Coming next: a .deb package and an update checker.
+Version 0.4: sub-pages, links, autosave, search, Back, Settings
+(fonts, dark mode, start maximized or full screen), a .deb package with
+an icon and menu entry, and Check for updates.
+
+## Install
+
+My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
+(Sparky 8 / Debian 13 "trixie" or newer is recommended).
+
+### Option 1: from a GitHub release (easiest)
+
+1. Open https://github.com/Triqstr/my-txt/releases
+2. Under the newest release, download `my-txt_<version>-1_amd64.deb`.
+3. Install it. Either double-click the file and choose Install, or run:
+
+       sudo apt install ~/Downloads/my-txt_*_amd64.deb
+
+   `apt` also installs anything My TXT needs (GTK 4, curl, pkexec).
+
+### Option 2: build it yourself from the source code
+
+1. Install the build tools (one time):
+
+       sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec git
+
+2. Install Rust from https://rustup.rs (one time; Debian's own Rust may be too old):
+
+       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+   Then close the terminal and open a new one.
+
+3. Install the .deb builder (one time):
+
+       cargo install cargo-deb
+
+4. Get the code and build the package:
+
+       git clone https://github.com/Triqstr/my-txt.git
+       cd my-txt
+       cargo deb --locked
+
+5. Install it:
+
+       sudo apt install ./target/debian/my-txt_*_amd64.deb
+
+### After installing
+
+- Start My TXT from the applications menu (under Accessories or Utilities),
+  or type `my-txt` in a terminal.
+- Your notes are in `~/MyTXT`; your settings are in `~/.config/my-txt/settings.conf`.
+- Updates: Settings → Check for updates.
+
+### Uninstall
+
+    sudo apt remove my-txt
+
+This removes the program only. Your notes in `~/MyTXT` and your settings
+are kept; delete those folders yourself if you want them gone.
+
+## Updates
+
+Settings → Check for updates looks at the releases on
+https://github.com/Triqstr/my-txt/releases (the repository must be public).
+If one is newer than the running version, Install downloads its .deb and
+installs it; a box asks for your password.
+
+There are two kinds of release:
+
+- **Finished versions** (tags like `v0.4.1`), made from `master`.
+  Everyone gets these.
+- **Test versions** (tags like `v0.4.1-beta.1`, marked "Set as a pre-release"
+  on GitHub), made from `Develop`. Only people who switch on
+  Settings → Get test versions get these.
+
+A test version always comes before the finished version with the same
+numbers: 0.4.1-beta.1 → 0.4.1-beta.2 → 0.4.1. So a tester moves on to the
+finished 0.4.1 automatically when it is published.
+
+### Publishing a test version (from Develop)
+
+1. On `Develop`, set `version` in Cargo.toml to a test version, such as
+   `0.4.1-beta.1`, and run `cargo build`.
+2. Build the .deb: `cargo deb --locked`
+   (the file is named like `my-txt_0.4.1~beta.1-1_amd64.deb`).
+3. Commit and push Develop, then tag and push the tag:
+   `git tag v0.4.1-beta.1 -m "Test 0.4.1-beta.1"` and `git push origin v0.4.1-beta.1`.
+4. On GitHub: Releases → Draft a new release → choose the tag → attach the
+   .deb → tick **Set as a pre-release** → Publish.
+
+### Publishing a finished version (from master)
+
+1. On `Develop`, set `version` in Cargo.toml to the finished number, such as
+   `0.4.1`, run `cargo build`, and commit.
+2. Merge Develop into master and push master.
+3. Build the .deb: `cargo deb --locked`.
+4. Tag and push the tag: `git tag v0.4.1 -m "Release 0.4.1"` and `git push origin v0.4.1`.
+5. On GitHub: Releases → Draft a new release → choose the tag → attach
+   `target/debian/my-txt_0.4.1-1_amd64.deb` → leave "pre-release" unticked → Publish.
+
+The tag must match the version in Cargo.toml, and the .deb file name must
+end in `_amd64.deb`.
 
 ## Settings
 
@@ -31,7 +129,7 @@ When `MYTXT_DIR` is set for testing, settings go in that folder instead
 
 ## Build
 
-    sudo apt install build-essential pkg-config libgtk-4-dev
+    sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec
     cargo build
 
 Rust comes from https://rustup.rs (Debian's own rustc may be too old).
@@ -59,3 +157,15 @@ To try it without touching your real notes, point it at a scratch folder:
 - Ctrl+Plus / Ctrl+Minus: bigger or smaller text
 - F11: full screen on or off
 - Ctrl+,: Settings (Escape closes it)
+
+## License
+
+My TXT is free and open source, under your choice of either:
+
+- the MIT License ([LICENSE-MIT](LICENSE-MIT)), or
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)).
+
+This is the usual licensing for Rust projects.
+
+Unless you say otherwise, any contribution you submit for inclusion in
+My TXT is licensed under the same two licenses, without any extra terms.

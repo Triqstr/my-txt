@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=My TXT
+GenericName=Notes
+Comment=Plain-text notes with linked sub-pages
+Exec=my-txt
+Icon=io.github.Triqstr.MyTXT
+Terminal=false
+Categories=Utility;TextEditor;GTK;
+Keywords=notes;text;txt;wiki;pages;
+StartupNotify=true

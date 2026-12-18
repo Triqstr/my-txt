@@ -25,6 +25,8 @@ pub struct Settings {
     pub start_maximized: bool,
     /// Open in full screen (no title bar or panel).
     pub start_fullscreen: bool,
+    /// Also offer test versions (GitHub pre-releases) when checking for updates.
+    pub test_updates: bool,
 }
 
 /// Where the settings file lives.
@@ -67,6 +69,7 @@ impl Settings {
                 "dark_mode" => s.dark_mode = parse_bool(value).unwrap_or(s.dark_mode),
                 "start_maximized" => s.start_maximized = parse_bool(value).unwrap_or(s.start_maximized),
                 "start_fullscreen" => s.start_fullscreen = parse_bool(value).unwrap_or(s.start_fullscreen),
+                "test_updates" => s.test_updates = parse_bool(value).unwrap_or(s.test_updates),
                 _ => {}
             }
         }
@@ -80,12 +83,14 @@ impl Settings {
              interface_font = {}\n\
              dark_mode = {}\n\
              start_maximized = {}\n\
-             start_fullscreen = {}\n",
+             start_fullscreen = {}\n\
+             test_updates = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
             self.start_maximized,
-            self.start_fullscreen
+            self.start_fullscreen,
+            self.test_updates
         )
     }
 
@@ -150,6 +155,7 @@ mod tests {
         assert!(!s.dark_mode);
         assert!(!s.start_maximized);
         assert!(!s.start_fullscreen);
+        assert!(!s.test_updates);
     }
 
     #[test]
@@ -162,6 +168,7 @@ mod tests {
             dark_mode: true,
             start_maximized: true,
             start_fullscreen: true,
+            test_updates: true,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);

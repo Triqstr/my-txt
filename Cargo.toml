@@ -1,8 +1,9 @@
 [package]
 name = "my-txt"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/Triqstr/my-txt"
 
 [features]
@@ -13,6 +14,33 @@ gui = ["dep:gtk4"]
 
 [dependencies]
 gtk4 = { version = "0.11", optional = true }
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Settings for `cargo deb`, which builds the .deb package.
+[package.metadata.deb]
+name = "my-txt"
+maintainer = "Triqstr"
+copyright = "John L. Ward"
+section = "editors"
+priority = "optional"
+extended-description = """\
+My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
+can have sub-pages, linked with [[Page name]]. It has search, autosave, \
+font and size choices, dark mode, and an update checker."""
+# $auto adds the libraries the program uses (GTK 4).
+# curl and pkexec are used by "Check for updates".
+depends = "$auto, curl, pkexec | policykit-1"
+assets = [
+    ["target/release/my-txt", "usr/bin/", "755"],
+    ["data/io.github.Triqstr.MyTXT.desktop", "usr/share/applications/", "644"],
+    ["data/my-txt.svg", "usr/share/icons/hicolor/scalable/apps/io.github.Triqstr.MyTXT.svg", "644"],
+    ["data/icons/48/my-txt.png", "usr/share/icons/hicolor/48x48/apps/io.github.Triqstr.MyTXT.png", "644"],
+    ["data/icons/128/my-txt.png", "usr/share/icons/hicolor/128x128/apps/io.github.Triqstr.MyTXT.png", "644"],
+    ["data/icons/256/my-txt.png", "usr/share/icons/hicolor/256x256/apps/io.github.Triqstr.MyTXT.png", "644"],
+    ["README.md", "usr/share/doc/my-txt/README.md", "644"],
+    ["LICENSE-MIT", "usr/share/doc/my-txt/LICENSE-MIT", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/my-txt/LICENSE-APACHE", "644"],
+]
