@@ -26,6 +26,21 @@ Use the **Page** button, or right-click a page in the list:
   (`~/MyTXT/.trash`), in a folder named by date and time, so you can get
   them back by moving the files back by hand. Empty `.trash` whenever you like.
 
+## Spell check
+
+Misspelled words get a red wavy underline. Right-click one to pick a
+suggestion or to **Add to dictionary**. Your added words are kept in
+`~/.config/my-txt/words.txt` (one word per line, which you can edit).
+
+Settings has a **Spell check** switch and a **Spelling language** list.
+My TXT uses the same Hunspell dictionaries as LibreOffice and Firefox.
+English (US) is installed with the .deb when possible; for other languages
+install their package, for example:
+
+    sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
+
+Words inside `[[links]]`, web addresses, and words with numbers are not checked.
+
 ## Status
 
 Version 0.4: sub-pages, links, autosave, search, Back, Settings
@@ -45,13 +60,13 @@ My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
 
        sudo apt install ~/Downloads/my-txt_*_amd64.deb
 
-   `apt` also installs anything My TXT needs (GTK 4, curl, pkexec).
+   `apt` also installs anything My TXT needs (GTK 4, curl, pkexec, an English dictionary).
 
 ### Option 2: build it yourself from the source code
 
 1. Install the build tools (one time):
 
-       sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec git
+       sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec hunspell-en-us git
 
 2. Install Rust from https://rustup.rs (one time; Debian's own Rust may be too old):
 
@@ -140,7 +155,7 @@ When `MYTXT_DIR` is set for testing, settings go in that folder instead
 
 ## Build
 
-    sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec
+    sudo apt install build-essential pkg-config libgtk-4-dev curl pkexec hunspell-en-us
     cargo build
 
 Rust comes from https://rustup.rs (Debian's own rustc may be too old).

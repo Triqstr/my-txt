@@ -15,6 +15,7 @@ gui = ["dep:gtk4"]
 [dependencies]
 gtk4 = { version = "0.11", optional = true }
 serde_json = "1"
+spellbook = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
@@ -33,6 +34,8 @@ font and size choices, dark mode, and an update checker."""
 # $auto adds the libraries the program uses (GTK 4).
 # curl and pkexec are used by "Check for updates".
 depends = "$auto, curl, pkexec | policykit-1"
+# Spelling dictionaries (any language works; English is suggested by default).
+recommends = "hunspell-en-us | hunspell-dictionary"
 assets = [
     ["target/release/my-txt", "usr/bin/", "755"],
     ["data/io.github.Triqstr.MyTXT.desktop", "usr/share/applications/", "644"],

@@ -12,6 +12,7 @@ use gtk::pango;
 use gtk::prelude::*;
 
 use crate::settings::{self, FontParts, Settings};
+use crate::spell::{self, Speller};
 use crate::storage::{self, Notebook, HOME_PAGE};
 use crate::updater::{self, CheckResult};
 
@@ -44,6 +45,16 @@ struct Ui {
     text_view: gtk::TextView,
     buffer: gtk::TextBuffer,
     link_tag: gtk::TextTag,
+    /// Red wavy underline for misspelled words.
+    spell_tag: gtk::TextTag,
+    /// The loaded dictionary, when spell check is on and one is installed.
+    speller: RefCell<Option<Speller>>,
+    /// True while a spelling re-check is waiting to happen.
+    spell_pending: std::cell::Cell<bool>,
+    /// The misspelled word that was right-clicked: (start, end, word).
+    spell_target: RefCell<Option<(i32, i32, String)>>,
+    /// True once dark mode has been set (on or off) by My TXT.
+    dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
     back_button: gtk::Button,
     status: gtk::Label,
@@ -199,6 +210,12 @@ fn build_window(app: &gtk::Application) {
         .underline(pango::Underline::Single)
         .build();
     buffer.tag_table().add(&link_tag);
+    let spell_tag = gtk::TextTag::builder()
+        .name("misspelled")
+        .underline(pango::Underline::Error)
+        .underline_rgba(&gtk::gdk::RGBA::new(0.88, 0.11, 0.14, 1.0))
+        .build();
+    buffer.tag_table().add(&spell_tag);
     let text_scroll = gtk::ScrolledWindow::builder()
         .child(&text_view)
         .hexpand(true)
@@ -235,6 +252,11 @@ fn build_window(app: &gtk::Application) {
         text_view: text_view.clone(),
         buffer: buffer.clone(),
         link_tag,
+        spell_tag,
+        speller: RefCell::new(None),
+        spell_pending: std::cell::Cell::new(false),
+        spell_target: RefCell::new(None),
+        dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
         status,
@@ -264,12 +286,14 @@ fn build_window(app: &gtk::Application) {
         }
     }
     ui.apply_settings();
+    ui.load_speller();
 
     // Typing: mark the page as changed, colour links, and save shortly afterwards.
     {
         let ui = ui.clone();
         buffer.connect_changed(move |_| {
             ui.highlight_links();
+            ui.schedule_spell_check();
             let start_timer = {
                 let mut st = ui.state.borrow_mut();
                 if st.loading {
@@ -305,6 +329,36 @@ fn build_window(app: &gtk::Application) {
             }
         });
         text_view.add_controller(click);
+    }
+
+    // Right-click on a misspelled word: put suggestions at the top of the usual menu.
+    {
+        let actions = gio::SimpleActionGroup::new();
+        let replace = gio::SimpleAction::new("replace", Some(glib::VariantTy::STRING));
+        {
+            let ui = ui.clone();
+            replace.connect_activate(move |_, arg| {
+                if let Some(word) = arg.and_then(|a| a.str()) {
+                    ui.replace_target(word);
+                }
+            });
+        }
+        actions.add_action(&replace);
+        let add = gio::SimpleAction::new("add", None);
+        {
+            let ui = ui.clone();
+            add.connect_activate(move |_, _| ui.add_target_to_dictionary());
+        }
+        actions.add_action(&add);
+        text_view.insert_action_group("spell", Some(&actions));
+
+        let ui = ui.clone();
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(3);
+        // Run before the text box builds its own menu.
+        right_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        right_click.connect_pressed(move |_, _, x, y| ui.prepare_spell_menu(x, y));
+        text_view.add_controller(right_click);
     }
 
     // Show a pointing hand over links.
@@ -506,6 +560,26 @@ fn build_window(app: &gtk::Application) {
     }
     window.present();
     ui.text_view.grab_focus();
+}
+
+/// Asks GTK for its dark (or normal) style.
+///
+/// GTK 4.20 and newer use the "gtk-interface-color-scheme" setting and warn about the
+/// older "gtk-application-prefer-dark-theme". This program is built to run on older
+/// GTK too, so the newer setting is looked up by name while running.
+fn set_dark_style(dark: bool) {
+    let Some(gs) = gtk::Settings::default() else { return };
+    if gtk::check_version(4, 20, 0).is_none() {
+        if let Some(pspec) = gs.find_property("gtk-interface-color-scheme") {
+            let value = glib::EnumClass::with_type(pspec.value_type())
+                .and_then(|class| class.to_value_by_nick(if dark { "dark" } else { "default" }));
+            if let Some(value) = value {
+                gs.set_property_from_value("gtk-interface-color-scheme", &value);
+                return;
+            }
+        }
+    }
+    gs.set_gtk_application_prefer_dark_theme(dark);
 }
 
 /// The system's normal font, such as "Cantarell 11".
@@ -864,6 +938,125 @@ impl Ui {
         }
     }
 
+    /// Loads (or unloads) the dictionary to match the settings, then re-checks the page.
+    fn load_speller(&self) {
+        let (on, chosen) = {
+            let s = self.settings.borrow();
+            (s.spell_check, s.spell_language.clone())
+        };
+        let speller = if on {
+            let langs = spell::available_languages();
+            let env_lang = std::env::var("LANG").ok();
+            match spell::pick_language(&chosen, &langs, env_lang.as_deref()) {
+                Some(lang) => match Speller::load(&lang, &spell::personal_path()) {
+                    Ok(sp) => Some(sp),
+                    Err(e) => {
+                        self.set_status(&e);
+                        None
+                    }
+                },
+                None => {
+                    self.set_status("Spell check: no dictionary installed (sudo apt install hunspell-en-us)");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        *self.speller.borrow_mut() = speller;
+        self.check_spelling();
+    }
+
+    /// Re-checks spelling shortly after typing stops, so typing stays smooth.
+    fn schedule_spell_check(self: &Rc<Self>) {
+        if self.spell_pending.replace(true) {
+            return;
+        }
+        let ui = self.clone();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            ui.spell_pending.set(false);
+            ui.check_spelling();
+        });
+    }
+
+    /// Underlines every misspelled word in the page.
+    fn check_spelling(&self) {
+        let (start, end) = self.buffer.bounds();
+        self.buffer.remove_tag(&self.spell_tag, &start, &end);
+        let speller = self.speller.borrow();
+        let Some(sp) = speller.as_ref() else { return };
+        let text = self.buffer.text(&start, &end, false);
+        for w in sp.misspelled(&text) {
+            let a = self.buffer.iter_at_offset(w.start as i32);
+            let b = self.buffer.iter_at_offset(w.end as i32);
+            self.buffer.apply_tag(&self.spell_tag, &a, &b);
+        }
+    }
+
+    /// Before the right-click menu opens: if the click is on a misspelled word,
+    /// add its suggestions and "Add to dictionary" to the menu.
+    fn prepare_spell_menu(&self, x: f64, y: f64) {
+        *self.spell_target.borrow_mut() = None;
+        self.text_view.set_extra_menu(None::<&gio::MenuModel>);
+        let speller = self.speller.borrow();
+        let Some(sp) = speller.as_ref() else { return };
+        let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let Some(iter) = self.text_view.iter_at_location(bx, by) else { return };
+        if !iter.has_tag(&self.spell_tag) {
+            return;
+        }
+        let offset = iter.offset() as usize;
+        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+        let Some(word) = spell::words(&text).into_iter().find(|w| w.start <= offset && offset < w.end) else {
+            return;
+        };
+        let menu = gio::Menu::new();
+        let suggestions = gio::Menu::new();
+        let found = sp.suggest(&word.text);
+        if found.is_empty() {
+            suggestions.append(Some("(no suggestions)"), Some("spell.none"));
+        }
+        for s in &found {
+            let item = gio::MenuItem::new(Some(s), None);
+            item.set_action_and_target_value(Some("spell.replace"), Some(&s.to_variant()));
+            suggestions.append_item(&item);
+        }
+        menu.append_section(None, &suggestions);
+        let extra = gio::Menu::new();
+        extra.append(Some(&format!("Add “{}” to dictionary", word.text)), Some("spell.add"));
+        menu.append_section(None, &extra);
+        self.text_view.set_extra_menu(Some(&menu));
+        *self.spell_target.borrow_mut() = Some((word.start as i32, word.end as i32, word.text));
+    }
+
+    /// Replaces the right-clicked word with a suggestion.
+    fn replace_target(&self, replacement: &str) {
+        let Some((start, end, word)) = self.spell_target.borrow_mut().take() else { return };
+        let mut a = self.buffer.iter_at_offset(start);
+        let mut b = self.buffer.iter_at_offset(end);
+        if self.buffer.text(&a, &b, false) != word {
+            return; // the text changed since the menu opened
+        }
+        self.buffer.begin_user_action();
+        self.buffer.delete(&mut a, &mut b);
+        self.buffer.insert(&mut a, replacement);
+        self.buffer.end_user_action();
+    }
+
+    /// Adds the right-clicked word to your own word list.
+    fn add_target_to_dictionary(&self) {
+        let Some((_, _, word)) = self.spell_target.borrow_mut().take() else { return };
+        let result = match self.speller.borrow_mut().as_mut() {
+            Some(sp) => sp.add(&word),
+            None => return,
+        };
+        match result {
+            Ok(()) => self.set_status(&format!("Added “{word}” to your dictionary")),
+            Err(e) => self.set_status(&format!("Could not add “{word}”: {e}")),
+        }
+        self.check_spelling();
+    }
+
     /// Colours every [[link]] in the editor.
     fn highlight_links(&self) {
         let (start, end) = self.buffer.bounds();
@@ -985,8 +1178,11 @@ impl Ui {
             css.push_str(&settings::font_css("textview.mytxt-editor", &font_parts(&system_font())));
         }
         self.css.load_from_data(&css);
-        if let Some(gs) = gtk::Settings::default() {
-            gs.set_gtk_application_prefer_dark_theme(s.dark_mode);
+        // Leave GTK's colours alone until dark mode has been switched on once,
+        // so the system's own choice is kept.
+        if s.dark_mode || self.dark_applied.get() {
+            set_dark_style(s.dark_mode);
+            self.dark_applied.set(true);
         }
     }
 
@@ -1107,12 +1303,59 @@ impl Ui {
         grid.attach(&label("Start full screen"), 0, 4, 1, 1);
         grid.attach(&fullscreen, 1, 4, 1, 1);
 
+        // Spell check.
+        let spell_switch = gtk::Switch::builder()
+            .active(current.spell_check)
+            .halign(gtk::Align::Start)
+            .build();
+        {
+            let ui = self.clone();
+            spell_switch.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.spell_check = on);
+                ui.load_speller();
+            });
+        }
+        grid.attach(&label("Spell check"), 0, 5, 1, 1);
+        grid.attach(&spell_switch, 1, 5, 1, 1);
+
+        let languages = spell::available_languages();
+        if languages.is_empty() {
+            let none = gtk::Label::builder()
+                .label("No dictionaries installed.\nInstall one with: sudo apt install hunspell-en-us")
+                .xalign(0.0)
+                .selectable(true)
+                .build();
+            none.add_css_class("dim-label");
+            grid.attach(&label("Spelling language"), 0, 6, 1, 1);
+            grid.attach(&none, 1, 6, 1, 1);
+        } else {
+            let names: Vec<&str> = languages.iter().map(String::as_str).collect();
+            let dropdown = gtk::DropDown::from_strings(&names);
+            dropdown.set_halign(gtk::Align::Start);
+            let in_use = self.speller.borrow().as_ref().map(|s| s.language.clone());
+            if let Some(pos) = in_use.and_then(|l| languages.iter().position(|x| *x == l)) {
+                dropdown.set_selected(pos as u32);
+            }
+            {
+                let ui = self.clone();
+                dropdown.connect_selected_notify(move |d| {
+                    if let Some(lang) = languages.get(d.selected() as usize).cloned() {
+                        ui.change_settings(|s| s.spell_language = lang);
+                        ui.load_speller();
+                    }
+                });
+            }
+            grid.attach(&label("Spelling language"), 0, 6, 1, 1);
+            grid.attach(&dropdown, 1, 6, 1, 1);
+        }
+
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 5, 2, 1);
+        grid.attach(&hint, 0, 7, 2, 1);
 
         // Updates.
         let update_status = gtk::Label::builder()
@@ -1214,9 +1457,9 @@ impl Ui {
         let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         update_buttons.append(&check_button);
         update_buttons.append(&install_button);
-        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 6, 2, 1);
-        grid.attach(&label("Updates"), 0, 7, 1, 1);
-        grid.attach(&update_buttons, 1, 7, 1, 1);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 8, 2, 1);
+        grid.attach(&label("Updates"), 0, 9, 1, 1);
+        grid.attach(&update_buttons, 1, 9, 1, 1);
         // Test versions: for trying out changes from Develop before they reach master.
         let tests = gtk::Switch::builder()
             .active(current.test_updates)
@@ -1232,9 +1475,9 @@ impl Ui {
                 install.set_visible(false); // the earlier answer may no longer apply
             });
         }
-        grid.attach(&label("Get test versions"), 0, 8, 1, 1);
-        grid.attach(&tests, 1, 8, 1, 1);
-        grid.attach(&update_status, 0, 9, 2, 1);
+        grid.attach(&label("Get test versions"), 0, 10, 1, 1);
+        grid.attach(&tests, 1, 10, 1, 1);
+        grid.attach(&update_status, 0, 11, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -1260,7 +1503,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 10, 2, 1);
+        grid.attach(&buttons, 0, 12, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

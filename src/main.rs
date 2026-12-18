@@ -2,6 +2,7 @@
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 mod settings;
+mod spell;
 mod storage;
 mod updater;
 

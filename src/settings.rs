@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub const MIN_SIZE: f64 = 6.0;
 pub const MAX_SIZE: f64 = 72.0;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Font for the text you type, as a font name such as "DejaVu Sans Mono 12".
     /// Empty means the system's normal font.
@@ -27,6 +27,25 @@ pub struct Settings {
     pub start_fullscreen: bool,
     /// Also offer test versions (GitHub pre-releases) when checking for updates.
     pub test_updates: bool,
+    /// Underline misspelled words.
+    pub spell_check: bool,
+    /// Dictionary language such as "en_US". Empty means the computer's language.
+    pub spell_language: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            editor_font: String::new(),
+            interface_font: String::new(),
+            dark_mode: false,
+            start_maximized: false,
+            start_fullscreen: false,
+            test_updates: false,
+            spell_check: true,
+            spell_language: String::new(),
+        }
+    }
 }
 
 /// Where the settings file lives.
@@ -70,6 +89,8 @@ impl Settings {
                 "start_maximized" => s.start_maximized = parse_bool(value).unwrap_or(s.start_maximized),
                 "start_fullscreen" => s.start_fullscreen = parse_bool(value).unwrap_or(s.start_fullscreen),
                 "test_updates" => s.test_updates = parse_bool(value).unwrap_or(s.test_updates),
+                "spell_check" => s.spell_check = parse_bool(value).unwrap_or(s.spell_check),
+                "spell_language" => s.spell_language = value.to_string(),
                 _ => {}
             }
         }
@@ -84,13 +105,17 @@ impl Settings {
              dark_mode = {}\n\
              start_maximized = {}\n\
              start_fullscreen = {}\n\
-             test_updates = {}\n",
+             test_updates = {}\n\
+             spell_check = {}\n\
+             spell_language = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
             self.start_maximized,
             self.start_fullscreen,
-            self.test_updates
+            self.test_updates,
+            self.spell_check,
+            one_line(&self.spell_language)
         )
     }
 
@@ -156,6 +181,15 @@ mod tests {
         assert!(!s.start_maximized);
         assert!(!s.start_fullscreen);
         assert!(!s.test_updates);
+        assert!(s.spell_check, "spell check is on unless turned off");
+        assert_eq!(s.spell_language, "");
+    }
+
+    #[test]
+    fn an_older_settings_file_keeps_spell_check_on() {
+        // Files written before spell check existed have no spell_check line.
+        let s = Settings::parse("dark_mode = true\n");
+        assert!(s.spell_check);
     }
 
     #[test]
@@ -169,6 +203,8 @@ mod tests {
             start_maximized: true,
             start_fullscreen: true,
             test_updates: true,
+            spell_check: false,
+            spell_language: "de_DE".into(),
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
