@@ -1,0 +1,18 @@
+[package]
+name = "my-txt"
+version = "0.1.0"
+edition = "2021"
+description = "My TXT: a plain-text notes editor with linked sub-pages"
+repository = "https://github.com/Triqstr/my-txt"
+
+[features]
+default = ["gui"]
+# The window. Turn it off (cargo test --no-default-features) to test the
+# page storage on a machine without GTK.
+gui = ["dep:gtk4"]
+
+[dependencies]
+gtk4 = { version = "0.11", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
