@@ -15,6 +15,17 @@ A link to another page is written in the text as `[[Page name]]`.
 Clicking a link opens a sub-page with that name, or else a page beside
 this one, or else a top-level page. If none exists, it makes a new sub-page.
 
+## Rename and delete pages
+
+Use the **Page** button, or right-click a page in the list:
+
+- **Rename page…** (F2) renames the page. Its sub-pages move with it, and
+  every `[[link]]` to it in your other pages is updated to the new name.
+- **Delete page…** deletes the page and all its sub-pages, after asking.
+  They are moved to the hidden `.trash` folder inside your notes folder
+  (`~/MyTXT/.trash`), in a folder named by date and time, so you can get
+  them back by moving the files back by hand. Empty `.trash` whenever you like.
+
 ## Status
 
 Version 0.4: sub-pages, links, autosave, search, Back, Settings
@@ -152,6 +163,7 @@ To try it without touching your real notes, point it at a scratch folder:
 
 - Ctrl+S: save now (pages also save by themselves 1.5 seconds after you stop typing)
 - Ctrl+L: add a link to a sub-page at the cursor
+- F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
 - Alt+Left: go back to the previous page
 - Ctrl+Plus / Ctrl+Minus: bigger or smaller text

@@ -135,6 +135,10 @@ fn build_window(app: &gtk::Application) {
         .label("Add link")
         .tooltip_text("Add a link to a sub-page (Ctrl+L)")
         .build();
+    let page_button = gtk::MenuButton::builder()
+        .label("Page")
+        .tooltip_text("Rename or delete this page")
+        .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
         .tooltip_text("Save now (Ctrl+S). Pages also save by themselves as you type.")
@@ -149,6 +153,7 @@ fn build_window(app: &gtk::Application) {
         back_button.upcast_ref::<gtk::Widget>(),
         new_button.upcast_ref(),
         link_button.upcast_ref(),
+        page_button.upcast_ref(),
         spacer.upcast_ref(),
         search.upcast_ref(),
         save_button.upcast_ref(),
@@ -160,6 +165,12 @@ fn build_window(app: &gtk::Application) {
     let (new_popover, new_entry, new_create) = name_popover("New page name", "Create");
     new_button.set_popover(Some(&new_popover));
     let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
+
+    // "Page" menu: rename or delete the page that is open.
+    let page_menu = gio::Menu::new();
+    page_menu.append(Some("Rename page…"), Some("win.rename-page"));
+    page_menu.append(Some("Delete page…"), Some("win.delete-page"));
+    page_button.set_menu_model(Some(&page_menu));
     link_button.set_popover(Some(&link_popover));
 
     // ---- Left: list of pages ----
@@ -307,6 +318,25 @@ fn build_window(app: &gtk::Application) {
         text_view.add_controller(motion);
     }
 
+    // Right-click on a page in the list: open it and show the Page menu there.
+    {
+        let menu_popover = gtk::PopoverMenu::from_model(Some(&page_menu));
+        menu_popover.set_parent(&list);
+        menu_popover.set_has_arrow(false);
+        menu_popover.set_position(gtk::PositionType::Bottom);
+        let list_ref = list.clone();
+        let right_click = gtk::GestureClick::new();
+        right_click.set_button(3);
+        right_click.connect_pressed(move |_, _, x, y| {
+            if let Some(row) = list_ref.row_at_y(y as i32) {
+                list_ref.select_row(Some(&row));
+                menu_popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+                menu_popover.popup();
+            }
+        });
+        list.add_controller(right_click);
+    }
+
     // Picking a page in the list opens it.
     {
         let ui = ui.clone();
@@ -364,6 +394,14 @@ fn build_window(app: &gtk::Application) {
     {
         let link_button = link_button.clone();
         add_action("add-link", &["<Control>l"], Box::new(move || link_button.popup()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("rename-page", &["F2"], Box::new(move || ui.ask_rename()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("delete-page", &[], Box::new(move || ui.ask_delete()));
     }
     {
         let ui = ui.clone();
@@ -605,6 +643,191 @@ impl Ui {
         self.update_title();
         self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
         self.reload_list();
+    }
+
+    /// A small question window: a message, an optional text box, and Cancel / OK.
+    /// `on_ok` gets the text box's text (empty if there is none).
+    fn ask(
+        &self,
+        title: &str,
+        message: &str,
+        entry_text: Option<&str>,
+        ok_label: &str,
+        destructive: bool,
+        on_ok: impl Fn(String) + 'static,
+    ) {
+        let win = gtk::Window::builder()
+            .title(title)
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let label = gtk::Label::builder().label(message).xalign(0.0).wrap(true).max_width_chars(50).build();
+        col.append(&label);
+        let entry = entry_text.map(|t| {
+            let e = gtk::Entry::builder().text(t).activates_default(true).build();
+            col.append(&e);
+            e
+        });
+        let cancel = gtk::Button::with_label("Cancel");
+        let ok = gtk::Button::with_label(ok_label);
+        ok.add_css_class(if destructive { "destructive-action" } else { "suggested-action" });
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&cancel);
+        buttons.append(&ok);
+        col.append(&buttons);
+        win.set_child(Some(&col));
+        if !destructive {
+            win.set_default_widget(Some(&ok));
+        }
+        {
+            let win = win.clone();
+            cancel.connect_clicked(move |_| win.close());
+        }
+        {
+            let win = win.clone();
+            let entry = entry.clone();
+            ok.connect_clicked(move |_| {
+                let text = entry.as_ref().map(|e| e.text().to_string()).unwrap_or_default();
+                win.close();
+                on_ok(text);
+            });
+        }
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+        match entry {
+            Some(e) => {
+                e.grab_focus();
+                e.select_region(0, -1);
+            }
+            None => {
+                cancel.grab_focus(); // Enter on a delete question means Cancel
+            }
+        }
+    }
+
+    /// "Rename page…": asks for the new name.
+    fn ask_rename(self: &Rc<Self>) {
+        let Some(id) = self.state.borrow().current.clone() else { return };
+        let ui = self.clone();
+        self.ask(
+            "Rename page",
+            &format!("New name for \"{}\":", storage::page_title(&id)),
+            Some(storage::page_title(&id)),
+            "Rename",
+            false,
+            move |name| ui.rename_current(&name),
+        );
+    }
+
+    fn rename_current(&self, new_name: &str) {
+        let Some(id) = self.state.borrow().current.clone() else { return };
+        if !self.save() {
+            return;
+        }
+        let result = self.state.borrow().notebook.rename(&id, new_name);
+        let (new_id, links) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                self.set_status(&e.to_string());
+                return;
+            }
+        };
+        // Point the editor and the Back list at the new names.
+        {
+            let mut st = self.state.borrow_mut();
+            st.history = st.history.iter().map(|h| storage::moved_id(h, &id, &new_id)).collect();
+            st.current = None;
+        }
+        // Reopen, because links in this page may have been updated.
+        let cursor = self.buffer.cursor_position();
+        self.open_page(&new_id, false);
+        self.buffer.place_cursor(&self.buffer.iter_at_offset(cursor));
+        self.set_status(&match links {
+            0 => format!("Renamed to \"{}\"", storage::page_title(&new_id)),
+            1 => format!("Renamed to \"{}\" and updated 1 link", storage::page_title(&new_id)),
+            n => format!("Renamed to \"{}\" and updated {n} links", storage::page_title(&new_id)),
+        });
+    }
+
+    /// "Delete page…": asks first, saying how many sub-pages go with it.
+    fn ask_delete(self: &Rc<Self>) {
+        let Some(id) = self.state.borrow().current.clone() else { return };
+        let subs = self.state.borrow().notebook.subtree(&id).map(|t| t.len().saturating_sub(1)).unwrap_or(0);
+        let title = storage::page_title(&id);
+        let message = match subs {
+            0 => format!("Delete \"{title}\"?"),
+            1 => format!("Delete \"{title}\" and its 1 sub-page?"),
+            n => format!("Delete \"{title}\" and its {n} sub-pages?"),
+        };
+        let message = format!(
+            "{message}\n\nIt will be moved to the .trash folder inside your notes folder, \
+             so you can get it back by hand if you need to."
+        );
+        let ui = self.clone();
+        self.ask("Delete page", &message, None, "Delete", true, move |_| ui.delete_current());
+    }
+
+    fn delete_current(&self) {
+        let Some(id) = self.state.borrow().current.clone() else { return };
+        // Save first, so the trash has the latest text.
+        self.save();
+        let result = self.state.borrow().notebook.delete(&id);
+        if let Err(e) = result {
+            self.set_status(&format!("Could not delete \"{id}\": {e}"));
+            return;
+        }
+        {
+            let mut st = self.state.borrow_mut();
+            st.current = None;
+            st.dirty = false;
+            st.history.retain(|h| !storage::is_within(h, &id));
+        }
+        // Open the parent page, the previous page, or the first page left.
+        let next = {
+            let st = self.state.borrow();
+            let pages = st.notebook.pages().unwrap_or_default();
+            storage::parent_id(&id)
+                .map(str::to_string)
+                .or_else(|| st.history.last().cloned())
+                .filter(|p| pages.contains(p))
+                .or_else(|| pages.first().cloned())
+        };
+        let next = match next {
+            Some(n) => n,
+            None => {
+                // That was the last page: start again with an empty Home page.
+                let made = self.state.borrow().notebook.write(HOME_PAGE, "");
+                if let Err(e) = made {
+                    self.set_status(&format!("Could not create a new Home page: {e}"));
+                }
+                HOME_PAGE.to_string()
+            }
+        };
+        self.open_page(&next, false);
+        self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        self.set_status(&format!("Deleted \"{}\" (moved to .trash)", storage::page_title(&id)));
     }
 
     fn go_back(&self) {

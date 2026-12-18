@@ -251,6 +251,172 @@ impl Notebook {
     }
 }
 
+/// The folder inside the notes folder where deleted pages go.
+pub const TRASH_DIR: &str = ".trash";
+
+/// True if `id` is the page `top` or one of its sub-pages (at any depth).
+pub fn is_within(id: &str, top: &str) -> bool {
+    id == top || (id.starts_with(top) && id[top.len()..].starts_with('/'))
+}
+
+/// After `old` is renamed to `new`, the new id of page `id`.
+pub fn moved_id(id: &str, old: &str, new: &str) -> String {
+    if is_within(id, old) {
+        format!("{new}{}", &id[old.len()..])
+    } else {
+        id.to_string()
+    }
+}
+
+/// "YYYY-MM-DD HH.MM.SS UTC" for a time in seconds since 1970.
+pub fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Convert days since 1970-01-01 to a calendar date (Howard Hinnant's method).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}.{:02}.{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Replaces the links in `text` whose positions are listed, with `[[new_name]]`.
+fn replace_links(text: &str, links: &[Link], new_name: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut pos = 0;
+    for link in links {
+        out.extend(&chars[pos..link.start]);
+        out.push_str(&link_text(new_name));
+        pos = link.end;
+    }
+    out.extend(&chars[pos..]);
+    out
+}
+
+impl Notebook {
+    /// The page and all its sub-pages, in list order.
+    pub fn subtree(&self, id: &str) -> io::Result<Vec<String>> {
+        Ok(self.pages()?.into_iter().filter(|p| is_within(p, id)).collect())
+    }
+
+    /// Deletes a page and all its sub-pages by moving them into the `.trash`
+    /// folder inside the notes folder, so they can be got back by hand.
+    /// Returns the folder they were moved to.
+    pub fn delete(&self, id: &str) -> io::Result<PathBuf> {
+        let file = self.page_path(id);
+        let folder = self.children_dir(id);
+        if !file.is_file() && !folder.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("There is no page \"{id}\"")));
+        }
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        // One folder per delete, named by date and time, such as "2026-12-18 15.47.12 UTC".
+        let trash = self.root.join(TRASH_DIR);
+        let stamp = utc_stamp(secs);
+        let mut dest = trash.join(&stamp);
+        let mut n = 2;
+        while dest.exists() {
+            dest = trash.join(format!("{stamp} ({n})"));
+            n += 1;
+        }
+        // Keep the page's place in the tree, so it is clear where it came from.
+        let dest_parent = match parent_id(id) {
+            Some(p) => dest.join(p),
+            None => dest.clone(),
+        };
+        fs::create_dir_all(&dest_parent)?;
+        let title = page_title(id);
+        if file.is_file() {
+            fs::rename(&file, dest_parent.join(format!("{title}.txt")))?;
+        }
+        if folder.is_dir() {
+            fs::rename(&folder, dest_parent.join(title))?;
+        }
+        // Tidy up: if the parent's sub-page folder is now empty, remove it.
+        if let Some(parent) = parent_id(id) {
+            let _ = fs::remove_dir(self.children_dir(parent)); // only succeeds when empty
+        }
+        Ok(dest)
+    }
+
+    /// Renames a page (its sub-pages move with it) and updates every `[[link]]`
+    /// that pointed to it. Returns the new id and how many links were changed.
+    pub fn rename(&self, id: &str, new_name: &str) -> io::Result<(String, usize)> {
+        let name = valid_page_name(new_name)?;
+        let parent = parent_id(id);
+        let new_id = join_id(parent, &name);
+        if new_id == id {
+            return Ok((new_id, 0));
+        }
+        if let Some(existing) = self.find_child(parent, &name)? {
+            if existing != id {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("A page called \"{}\" already exists here", page_title(&existing)),
+                ));
+            }
+        }
+        if !self.page_path(id).is_file() && !self.children_dir(id).is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("There is no page \"{id}\"")));
+        }
+
+        // Find the links to this page before anything moves.
+        let mut fixes = Vec::new();
+        for page in self.pages()? {
+            let text = self.read(&page)?;
+            let to_fix: Vec<Link> = find_links(&text)
+                .into_iter()
+                .filter(|l| matches!(self.resolve_link(&page, &l.name), Ok((target, true)) if target == id))
+                .collect();
+            if !to_fix.is_empty() {
+                fixes.push((page, replace_links(&text, &to_fix, &name), to_fix.len()));
+            }
+        }
+
+        // Move the file and the sub-page folder.
+        let (old_file, new_file) = (self.page_path(id), self.page_path(&new_id));
+        let (old_dir, new_dir) = (self.children_dir(id), self.children_dir(&new_id));
+        // A rename that only changes upper/lower case goes through a temporary name.
+        let case_only = id.to_lowercase() == new_id.to_lowercase();
+        let step = |from: &Path, to: &Path| -> io::Result<()> {
+            if case_only {
+                let tmp = from.with_file_name(format!(".renaming-{}", page_title(id)));
+                fs::rename(from, &tmp)?;
+                fs::rename(&tmp, to)
+            } else {
+                fs::rename(from, to)
+            }
+        };
+        if old_file.is_file() {
+            step(&old_file, &new_file)?;
+        }
+        if old_dir.is_dir() {
+            step(&old_dir, &new_dir)?;
+        }
+
+        // Rewrite the pages that linked to it (they may have moved too).
+        let mut changed = 0;
+        for (page, text, count) in fixes {
+            self.write(&moved_id(&page, id, &new_id), &text)?;
+            changed += count;
+        }
+        Ok((new_id, changed))
+    }
+}
+
 fn shorten(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_string()
@@ -531,6 +697,172 @@ mod tests {
         let (_dir, nb) = notebook();
         assert!(nb.resolve_link("Home", "..").is_err());
         assert!(nb.resolve_link("Home", "../etc").is_err());
+    }
+
+    // ---- Rename and delete ----
+
+    fn recipes(nb: &Notebook) {
+        nb.write("Recipes", "My recipes: [[Soups]] and [[Bread]]").unwrap();
+        nb.write("Recipes/Soups", "See [[Tomato]]. Back to [[Recipes]].").unwrap();
+        nb.write("Recipes/Soups/Tomato", "Tomato soup").unwrap();
+        nb.write("Recipes/Bread", "Also try [[Soups]]").unwrap();
+        nb.write("Home", "Start: [[Recipes]] and [[recipes]]").unwrap();
+    }
+
+    #[test]
+    fn is_within_matches_the_page_and_its_sub_pages_only() {
+        assert!(is_within("Recipes", "Recipes"));
+        assert!(is_within("Recipes/Soups/Tomato", "Recipes"));
+        assert!(!is_within("Recipes2", "Recipes"));
+        assert!(!is_within("Home", "Recipes"));
+        assert_eq!(moved_id("Recipes/Soups", "Recipes", "Cooking"), "Cooking/Soups");
+        assert_eq!(moved_id("Recipes2", "Recipes", "Cooking"), "Recipes2");
+    }
+
+    #[test]
+    fn delete_moves_the_page_and_its_sub_pages_to_the_trash() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let trash = nb.delete("Recipes/Soups").unwrap();
+        assert_eq!(nb.pages().unwrap(), vec!["Home", "Recipes", "Recipes/Bread"]);
+        assert!(trash.starts_with(nb.root().join(".trash")));
+        assert_eq!(fs::read_to_string(trash.join("Recipes/Soups.txt")).unwrap(), "See [[Tomato]]. Back to [[Recipes]].");
+        assert_eq!(fs::read_to_string(trash.join("Recipes/Soups/Tomato.txt")).unwrap(), "Tomato soup");
+    }
+
+    #[test]
+    fn deleting_a_top_level_page_removes_its_whole_tree() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        assert_eq!(nb.subtree("Recipes").unwrap().len(), 4);
+        nb.delete("Recipes").unwrap();
+        assert_eq!(nb.pages().unwrap(), vec!["Home"]);
+        assert!(!nb.root().join("Recipes").exists());
+    }
+
+    #[test]
+    fn deleting_twice_keeps_both_copies_in_the_trash() {
+        let (_dir, nb) = notebook();
+        nb.write("Note", "first").unwrap();
+        let a = nb.delete("Note").unwrap();
+        nb.write("Note", "second").unwrap();
+        let b = nb.delete("Note").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(fs::read_to_string(a.join("Note.txt")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(b.join("Note.txt")).unwrap(), "second");
+    }
+
+    #[test]
+    fn trash_folders_are_named_by_date_and_time() {
+        assert_eq!(utc_stamp(0), "1970-01-01 00.00.00 UTC");
+        assert_eq!(utc_stamp(951_782_400), "2000-02-29 00.00.00 UTC");
+        assert_eq!(utc_stamp(1_797_608_832), "2026-12-18 15.47.12 UTC");
+    }
+
+    #[test]
+    fn deleting_the_last_sub_page_removes_the_empty_folder() {
+        let (_dir, nb) = notebook();
+        nb.write("Recipes", "x").unwrap();
+        nb.write("Recipes/Soups", "y").unwrap();
+        nb.delete("Recipes/Soups").unwrap();
+        assert!(!nb.root().join("Recipes").exists());
+        assert_eq!(nb.read("Recipes").unwrap(), "x");
+    }
+
+    #[test]
+    fn deleting_a_missing_page_is_an_error() {
+        let (_dir, nb) = notebook();
+        assert_eq!(nb.delete("Nope").unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn rename_moves_the_file_and_the_sub_page_folder() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let (new_id, _) = nb.rename("Recipes", "Cooking").unwrap();
+        assert_eq!(new_id, "Cooking");
+        assert_eq!(
+            nb.pages().unwrap(),
+            vec!["Cooking", "Cooking/Bread", "Cooking/Soups", "Cooking/Soups/Tomato", "Home"]
+        );
+        assert_eq!(nb.read("Cooking/Soups/Tomato").unwrap(), "Tomato soup");
+    }
+
+    #[test]
+    fn rename_updates_links_everywhere_including_inside_the_moved_pages() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let (_, changed) = nb.rename("Recipes", "Cooking").unwrap();
+        assert_eq!(changed, 3); // two on Home ([[Recipes]] and [[recipes]]), one on Soups
+        assert_eq!(nb.read("Home").unwrap(), "Start: [[Cooking]] and [[Cooking]]");
+        assert_eq!(nb.read("Cooking/Soups").unwrap(), "See [[Tomato]]. Back to [[Cooking]].");
+        // Links to other pages are left alone.
+        assert_eq!(nb.read("Cooking").unwrap(), "My recipes: [[Soups]] and [[Bread]]");
+    }
+
+    #[test]
+    fn rename_a_sub_page_updates_its_parent_and_siblings() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let (new_id, changed) = nb.rename("Recipes/Soups", "Soups & Stews").unwrap();
+        assert_eq!(new_id, "Recipes/Soups & Stews");
+        assert_eq!(changed, 2);
+        assert_eq!(nb.read("Recipes").unwrap(), "My recipes: [[Soups & Stews]] and [[Bread]]");
+        assert_eq!(nb.read("Recipes/Bread").unwrap(), "Also try [[Soups & Stews]]");
+        assert_eq!(nb.read("Recipes/Soups & Stews/Tomato").unwrap(), "Tomato soup");
+    }
+
+    #[test]
+    fn links_with_accents_are_replaced_at_the_right_place() {
+        let (_dir, nb) = notebook();
+        nb.write("Café", "x").unwrap();
+        nb.write("Home", "Été → [[Café]] ✓").unwrap();
+        nb.rename("Café", "Coffee").unwrap();
+        assert_eq!(nb.read("Home").unwrap(), "Été → [[Coffee]] ✓");
+    }
+
+    #[test]
+    fn rename_refuses_a_name_that_is_taken() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let err = nb.rename("Recipes/Soups", "bread").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(nb.read("Recipes/Soups/Tomato").unwrap(), "Tomato soup");
+    }
+
+    #[test]
+    fn rename_can_change_only_upper_and_lower_case() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        let (new_id, _) = nb.rename("Recipes", "RECIPES").unwrap();
+        assert_eq!(new_id, "RECIPES");
+        assert!(nb.pages().unwrap().contains(&"RECIPES/Soups/Tomato".to_string()));
+        assert_eq!(nb.read("Home").unwrap(), "Start: [[RECIPES]] and [[RECIPES]]");
+    }
+
+    #[test]
+    fn rename_to_the_same_name_does_nothing() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        assert_eq!(nb.rename("Recipes", " Recipes ").unwrap(), ("Recipes".into(), 0));
+    }
+
+    #[test]
+    fn rename_refuses_bad_names() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        assert!(nb.rename("Recipes", "a/b").is_err());
+        assert!(nb.rename("Recipes", "").is_err());
+        assert!(nb.root().join("Recipes.txt").is_file());
+    }
+
+    #[test]
+    fn trash_folder_is_not_shown_as_a_page() {
+        let (_dir, nb) = notebook();
+        nb.write("Old", "zebra crossing").unwrap();
+        nb.delete("Old").unwrap();
+        assert_eq!(nb.pages().unwrap(), vec!["Home"]);
+        assert!(nb.search("zebra").unwrap().is_empty());
     }
 
     // ---- Step 2: search ----
