@@ -241,6 +241,12 @@ fn build_window(app: &gtk::Application) {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+    // Write the settings file on first start, so it's there to find and edit.
+    if !ui.settings_path.exists() {
+        if let Err(e) = ui.settings.borrow().save(&ui.settings_path) {
+            eprintln!("My TXT: could not write {}: {e}", ui.settings_path.display());
+        }
+    }
     ui.apply_settings();
 
     // Typing: mark the page as changed, colour links, and save shortly afterwards.
@@ -449,6 +455,9 @@ fn build_window(app: &gtk::Application) {
         }
     }
     ui.set_status(&format!("Notes folder: {}", ui.state.borrow().notebook.root().display()));
+    if ui.settings.borrow().start_maximized {
+        window.maximize();
+    }
     if ui.settings.borrow().start_fullscreen {
         window.fullscreen();
     }
@@ -840,6 +849,21 @@ impl Ui {
         grid.attach(&label("Dark mode"), 0, 2, 1, 1);
         grid.attach(&dark, 1, 2, 1, 1);
 
+        // Start maximized.
+        let maximized = gtk::Switch::builder()
+            .active(current.start_maximized)
+            .halign(gtk::Align::Start)
+            .build();
+        {
+            let ui = self.clone();
+            maximized.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.start_maximized = on);
+            });
+        }
+        grid.attach(&label("Start maximized"), 0, 3, 1, 1);
+        grid.attach(&maximized, 1, 3, 1, 1);
+
         // Start full screen.
         let fullscreen = gtk::Switch::builder()
             .active(current.start_fullscreen)
@@ -852,15 +876,15 @@ impl Ui {
                 ui.change_settings(|s| s.start_fullscreen = on);
             });
         }
-        grid.attach(&label("Start full screen"), 0, 3, 1, 1);
-        grid.attach(&fullscreen, 1, 3, 1, 1);
+        grid.attach(&label("Start full screen"), 0, 4, 1, 1);
+        grid.attach(&fullscreen, 1, 4, 1, 1);
 
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 4, 2, 1);
+        grid.attach(&hint, 0, 5, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -886,7 +910,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 5, 2, 1);
+        grid.attach(&buttons, 0, 6, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

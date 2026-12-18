@@ -18,14 +18,14 @@ this one, or else a top-level page. If none exists, it makes a new sub-page.
 ## Status
 
 Step 3 of 4: sub-pages, links, autosave, search, Back, and Settings
-(fonts, dark mode, start full screen).
+(fonts, dark mode, start maximized or full screen).
 Coming next: a .deb package and an update checker.
 
 ## Settings
 
 The Settings button (or Ctrl+,) lets you pick the font and size for your
 text, a separate font for the menus and page list, dark mode, and whether
-My TXT starts full screen. They are saved in `~/.config/my-txt/settings.conf`.
+My TXT starts maximized or full screen. They are saved in `~/.config/my-txt/settings.conf`.
 When `MYTXT_DIR` is set for testing, settings go in that folder instead
 (as `.settings.conf`), so testing never changes your real settings.
 

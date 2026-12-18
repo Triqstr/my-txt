@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 repository = "https://github.com/Triqstr/my-txt"

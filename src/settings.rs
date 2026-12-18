@@ -21,6 +21,9 @@ pub struct Settings {
     /// Font for menus, buttons and the page list. Empty means the system's normal font.
     pub interface_font: String,
     pub dark_mode: bool,
+    /// Open the window maximized (filling the screen, with the title bar and panel still shown).
+    pub start_maximized: bool,
+    /// Open in full screen (no title bar or panel).
     pub start_fullscreen: bool,
 }
 
@@ -62,6 +65,7 @@ impl Settings {
                 "editor_font" => s.editor_font = value.to_string(),
                 "interface_font" => s.interface_font = value.to_string(),
                 "dark_mode" => s.dark_mode = parse_bool(value).unwrap_or(s.dark_mode),
+                "start_maximized" => s.start_maximized = parse_bool(value).unwrap_or(s.start_maximized),
                 "start_fullscreen" => s.start_fullscreen = parse_bool(value).unwrap_or(s.start_fullscreen),
                 _ => {}
             }
@@ -75,10 +79,12 @@ impl Settings {
              editor_font = {}\n\
              interface_font = {}\n\
              dark_mode = {}\n\
+             start_maximized = {}\n\
              start_fullscreen = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
+            self.start_maximized,
             self.start_fullscreen
         )
     }
@@ -142,6 +148,7 @@ mod tests {
         assert_eq!(s.editor_font, "");
         assert_eq!(s.interface_font, "");
         assert!(!s.dark_mode);
+        assert!(!s.start_maximized);
         assert!(!s.start_fullscreen);
     }
 
@@ -153,6 +160,7 @@ mod tests {
             editor_font: "DejaVu Sans Mono 14".into(),
             interface_font: "Noto Sans Bold 11".into(),
             dark_mode: true,
+            start_maximized: true,
             start_fullscreen: true,
         };
         s.save(&path).unwrap();
@@ -178,6 +186,15 @@ mod tests {
         assert!(s.dark_mode);
         assert!(!s.start_fullscreen); // "maybe" is not understood, so the default stays
         assert_eq!(s.editor_font, "Serif 20");
+    }
+
+    #[test]
+    fn maximized_and_full_screen_are_separate_choices() {
+        let s = Settings::parse("start_maximized = true\n");
+        assert!(s.start_maximized);
+        assert!(!s.start_fullscreen);
+        let back = Settings::parse(&s.to_text());
+        assert_eq!(back, s);
     }
 
     #[test]
