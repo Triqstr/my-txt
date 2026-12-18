@@ -3,33 +3,54 @@
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk::gio;
 use gtk::glib;
+use gtk::pango;
 use gtk::prelude::*;
 
-use crate::storage::{Notebook, HOME_PAGE};
+use crate::settings::{self, FontParts, Settings};
+use crate::storage::{self, Notebook, HOME_PAGE};
 
 const APP_ID: &str = "io.github.Triqstr.MyTXT";
+
+/// How long after the last key press the page is saved by itself.
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
+
+/// How many pages the Back button remembers.
+const HISTORY_LIMIT: usize = 50;
 
 /// What the window is showing right now.
 struct State {
     notebook: Notebook,
-    /// The page in the editor.
+    /// The page in the editor (its id, such as `Recipes/Soups`).
     current: Option<String>,
     /// True when the editor has changes that are not saved yet.
     dirty: bool,
     /// True while we fill the editor from a file, so that doesn't count as a change.
     loading: bool,
+    /// True while an autosave is waiting to happen.
+    autosave_pending: bool,
+    /// Pages visited before this one, for the Back button.
+    history: Vec<String>,
 }
 
 struct Ui {
     window: gtk::ApplicationWindow,
     list: gtk::ListBox,
+    text_view: gtk::TextView,
     buffer: gtk::TextBuffer,
+    link_tag: gtk::TextTag,
+    search: gtk::SearchEntry,
+    back_button: gtk::Button,
     status: gtk::Label,
     state: RefCell<State>,
+    settings: RefCell<Settings>,
+    settings_path: std::path::PathBuf,
+    /// The CSS that sets the fonts.
+    css: gtk::CssProvider,
 }
 
 pub fn run() -> ExitCode {
@@ -40,6 +61,18 @@ pub fn run() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// A small popup with a text box and a button, used for "New page" and "Add link".
+fn name_popover(placeholder: &str, button_label: &str) -> (gtk::Popover, gtk::Entry, gtk::Button) {
+    let entry = gtk::Entry::builder().placeholder_text(placeholder).width_chars(24).build();
+    let button = gtk::Button::with_label(button_label);
+    button.add_css_class("suggested-action");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.append(&entry);
+    row.append(&button);
+    let popover = gtk::Popover::builder().child(&row).build();
+    (popover, entry, button)
 }
 
 fn build_window(app: &gtk::Application) {
@@ -62,46 +95,79 @@ fn build_window(app: &gtk::Application) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("My TXT")
-        .default_width(900)
-        .default_height(600)
+        .default_width(1000)
+        .default_height(650)
         .build();
 
-    // Header bar: "+" (new page) on the left, Save on the right.
-    let header = gtk::HeaderBar::new();
+    // ---- Toolbar ----
+    // Left: Back, New page, Add link.   Right: Search, Save, Settings.
+    // It sits inside the window (not in the title bar), so it stays visible in full screen
+    // and the desktop's own title bar shows the page name.
+    let toolbar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let settings_button = gtk::Button::builder()
+        .icon_name("preferences-system-symbolic")
+        .tooltip_text("Settings (Ctrl+,)")
+        .action_name("win.settings")
+        .build();
+    let back_button = gtk::Button::builder()
+        .icon_name("go-previous-symbolic")
+        .tooltip_text("Back (Alt+Left)")
+        .action_name("win.back")
+        .sensitive(false)
+        .build();
     let new_button = gtk::MenuButton::builder()
         .icon_name("list-add-symbolic")
-        .tooltip_text("New page")
+        .tooltip_text("New top-level page")
+        .build();
+    let link_button = gtk::MenuButton::builder()
+        .label("Add link")
+        .tooltip_text("Add a link to a sub-page (Ctrl+L)")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
-        .tooltip_text("Save (Ctrl+S)")
+        .tooltip_text("Save now (Ctrl+S). Pages also save by themselves as you type.")
         .action_name("win.save")
         .build();
-    header.pack_start(&new_button);
-    header.pack_end(&save_button);
-    window.set_titlebar(Some(&header));
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Search all pages (Ctrl+F)")
+        .width_chars(24)
+        .build();
+    let spacer = gtk::Box::builder().hexpand(true).build();
+    for w in [
+        back_button.upcast_ref::<gtk::Widget>(),
+        new_button.upcast_ref(),
+        link_button.upcast_ref(),
+        spacer.upcast_ref(),
+        search.upcast_ref(),
+        save_button.upcast_ref(),
+        settings_button.upcast_ref(),
+    ] {
+        toolbar.append(w);
+    }
 
-    // The "New page" popup: a name box and a Create button.
-    let name_entry = gtk::Entry::builder().placeholder_text("Page name").build();
-    let create_button = gtk::Button::with_label("Create");
-    create_button.add_css_class("suggested-action");
-    let popover_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    popover_box.append(&name_entry);
-    popover_box.append(&create_button);
-    let popover = gtk::Popover::builder().child(&popover_box).build();
-    new_button.set_popover(Some(&popover));
+    let (new_popover, new_entry, new_create) = name_popover("New page name", "Create");
+    new_button.set_popover(Some(&new_popover));
+    let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
+    link_button.set_popover(Some(&link_popover));
 
-    // Left: list of pages.
+    // ---- Left: list of pages ----
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
     list.add_css_class("navigation-sidebar");
     let list_scroll = gtk::ScrolledWindow::builder()
         .child(&list)
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .min_content_width(180)
+        .min_content_width(200)
         .build();
 
-    // Right: the page text.
+    // ---- Right: the page text ----
     let text_view = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .left_margin(12)
@@ -109,7 +175,14 @@ fn build_window(app: &gtk::Application) {
         .top_margin(12)
         .bottom_margin(12)
         .build();
+    text_view.add_css_class("mytxt-editor");
     let buffer = text_view.buffer();
+    let link_tag = gtk::TextTag::builder()
+        .name("link")
+        .foreground("#3584e4")
+        .underline(pango::Underline::Single)
+        .build();
+    buffer.tag_table().add(&link_tag);
     let text_scroll = gtk::ScrolledWindow::builder()
         .child(&text_view)
         .hexpand(true)
@@ -121,19 +194,21 @@ fn build_window(app: &gtk::Application) {
     paned.set_end_child(Some(&text_scroll));
     paned.set_resize_start_child(false);
     paned.set_shrink_start_child(false);
-    paned.set_position(220);
+    paned.set_position(240);
 
-    // Bottom: one line for messages.
+    // ---- Bottom: one line for messages ----
     let status = gtk::Label::builder()
         .xalign(0.0)
         .margin_start(8)
         .margin_end(8)
         .margin_top(4)
         .margin_bottom(4)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .ellipsize(pango::EllipsizeMode::End)
         .build();
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    vbox.append(&toolbar);
+    vbox.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     vbox.append(&paned);
     vbox.append(&status);
     window.set_child(Some(&vbox));
@@ -141,69 +216,216 @@ fn build_window(app: &gtk::Application) {
     let ui = Rc::new(Ui {
         window: window.clone(),
         list: list.clone(),
+        text_view: text_view.clone(),
         buffer: buffer.clone(),
-        status: status.clone(),
-        state: RefCell::new(State { notebook, current: None, dirty: false, loading: false }),
+        link_tag,
+        search: search.clone(),
+        back_button: back_button.clone(),
+        status,
+        state: RefCell::new(State {
+            notebook,
+            current: None,
+            dirty: false,
+            loading: false,
+            autosave_pending: false,
+            history: Vec::new(),
+        }),
+        settings: RefCell::new(Settings::load(&settings::config_path())),
+        settings_path: settings::config_path(),
+        css: gtk::CssProvider::new(),
     });
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &ui.css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+    ui.apply_settings();
 
-    // Typing marks the page as changed.
+    // Typing: mark the page as changed, colour links, and save shortly afterwards.
     {
         let ui = ui.clone();
         buffer.connect_changed(move |_| {
-            let mut st = ui.state.borrow_mut();
-            if !st.loading && !st.dirty {
+            ui.highlight_links();
+            let start_timer = {
+                let mut st = ui.state.borrow_mut();
+                if st.loading {
+                    return;
+                }
                 st.dirty = true;
-                drop(st);
-                ui.update_title();
+                let start = !st.autosave_pending;
+                st.autosave_pending = true;
+                start
+            };
+            ui.update_title();
+            if start_timer {
+                let ui = ui.clone();
+                glib::timeout_add_local_once(AUTOSAVE_DELAY, move || {
+                    ui.state.borrow_mut().autosave_pending = false;
+                    ui.save();
+                });
             }
         });
     }
 
-    // Picking a page in the list saves the old one and opens the new one.
+    // Clicking a [[link]] opens that page.
+    {
+        let ui = ui.clone();
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        click.connect_released(move |_, _, x, y| {
+            if ui.buffer.has_selection() {
+                return; // The user was selecting text, not clicking.
+            }
+            if let Some(name) = ui.link_at(x, y) {
+                ui.follow_link(&name);
+            }
+        });
+        text_view.add_controller(click);
+    }
+
+    // Show a pointing hand over links.
+    {
+        let ui = ui.clone();
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion(move |_, x, y| {
+            let cursor = if ui.link_at(x, y).is_some() { "pointer" } else { "text" };
+            ui.text_view.set_cursor_from_name(Some(cursor));
+        });
+        text_view.add_controller(motion);
+    }
+
+    // Picking a page in the list opens it.
     {
         let ui = ui.clone();
         list.connect_row_selected(move |_, row| {
-            if let Some(name) = row.map(|r| r.widget_name().to_string()) {
-                ui.open_page(&name);
+            let Some(id) = row.map(|r| r.widget_name().to_string()) else { return };
+            ui.open_page(&id, true);
+            let query = ui.search.text().to_string();
+            if !query.trim().is_empty() {
+                ui.select_text(query.trim());
             }
         });
     }
 
-    // Save: button and Ctrl+S.
-    let save_action = gio::SimpleAction::new("save", None);
+    // Search as you type; Escape clears the search.
     {
         let ui = ui.clone();
-        save_action.connect_activate(move |_, _| {
-            ui.save();
+        search.connect_search_changed(move |s| {
+            ui.reload_list();
+            if s.text().trim().is_empty() {
+                ui.set_status("");
+            }
         });
     }
-    window.add_action(&save_action);
-    app.set_accels_for_action("win.save", &["<Control>s"]);
-
-    // New page: Create button or Enter in the name box.
-    let create = {
+    {
         let ui = ui.clone();
-        let entry = name_entry.clone();
-        let popover = popover.clone();
+        search.connect_stop_search(move |s| {
+            s.set_text("");
+            ui.text_view.grab_focus();
+        });
+    }
+
+    // ---- Actions and keyboard shortcuts ----
+    let add_action = |name: &str, accels: &[&str], f: Box<dyn Fn()>| {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(move |_, _| f());
+        window.add_action(&action);
+        app.set_accels_for_action(&format!("win.{name}"), accels);
+    };
+    {
+        let ui = ui.clone();
+        add_action("save", &["<Control>s"], Box::new(move || {
+            ui.save();
+        }));
+    }
+    {
+        let ui = ui.clone();
+        add_action("back", &["<Alt>Left"], Box::new(move || ui.go_back()));
+    }
+    {
+        let search = search.clone();
+        add_action("find", &["<Control>f"], Box::new(move || {
+            search.grab_focus();
+        }));
+    }
+    {
+        let link_button = link_button.clone();
+        add_action("add-link", &["<Control>l"], Box::new(move || link_button.popup()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("settings", &["<Control>comma"], Box::new(move || ui.show_settings()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("fullscreen", &["F11"], Box::new(move || {
+            if ui.window.is_fullscreen() {
+                ui.window.unfullscreen();
+            } else {
+                ui.window.fullscreen();
+            }
+        }));
+    }
+    {
+        let ui = ui.clone();
+        add_action("zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"], Box::new(move || ui.zoom(1)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("zoom-out", &["<Control>minus", "<Control>KP_Subtract"], Box::new(move || ui.zoom(-1)));
+    }
+
+    // New top-level page: Create button or Enter.
+    let create_page = {
+        let ui = ui.clone();
+        let entry = new_entry.clone();
+        let popover = new_popover.clone();
         move || {
             let wanted = entry.text().to_string();
-            let created = ui.state.borrow().notebook.create(&wanted);
+            let created = ui.state.borrow().notebook.create(None, &wanted);
             match created {
-                Ok(name) => {
+                Ok(id) => {
                     entry.set_text("");
                     popover.popdown();
-                    ui.reload_list(Some(&name));
-                    ui.set_status(&format!("Created \"{name}\""));
+                    ui.open_page(&id, true);
+                    ui.text_view.grab_focus();
+                    ui.set_status(&format!("Created \"{id}\""));
                 }
                 Err(e) => ui.set_status(&e.to_string()),
             }
         }
     };
     {
-        let create = create.clone();
-        create_button.connect_clicked(move |_| create());
+        let f = create_page.clone();
+        new_create.connect_clicked(move |_| f());
     }
-    name_entry.connect_activate(move |_| create());
+    new_entry.connect_activate(move |_| create_page());
+
+    // Add link: makes a sub-page of the current page and puts [[name]] at the cursor.
+    let add_link = {
+        let ui = ui.clone();
+        let entry = link_entry.clone();
+        let popover = link_popover.clone();
+        move || {
+            let wanted = entry.text().to_string();
+            match ui.add_link(&wanted) {
+                Ok(msg) => {
+                    entry.set_text("");
+                    popover.popdown();
+                    ui.text_view.grab_focus();
+                    ui.set_status(&msg);
+                }
+                Err(e) => ui.set_status(&e.to_string()),
+            }
+        }
+    };
+    {
+        let f = add_link.clone();
+        link_add.connect_clicked(move |_| f());
+    }
+    link_entry.connect_activate(move |_| add_link());
 
     // Never lose typing: save when the window closes.
     {
@@ -218,97 +440,291 @@ fn build_window(app: &gtk::Application) {
         });
     }
 
-    ui.reload_list(Some(HOME_PAGE));
+    ui.open_page(HOME_PAGE, false);
+    if ui.state.borrow().current.is_none() {
+        // No Home page (the user deleted it): open the first page instead.
+        let first = ui.state.borrow().notebook.pages().ok().and_then(|p| p.into_iter().next());
+        if let Some(first) = first {
+            ui.open_page(&first, false);
+        }
+    }
     ui.set_status(&format!("Notes folder: {}", ui.state.borrow().notebook.root().display()));
+    if ui.settings.borrow().start_fullscreen {
+        window.fullscreen();
+    }
     window.present();
+    ui.text_view.grab_focus();
+}
+
+/// The system's normal font, such as "Cantarell 11".
+fn system_font() -> String {
+    gtk::Settings::default()
+        .and_then(|s| s.gtk_font_name())
+        .map(|f| f.to_string())
+        .unwrap_or_else(|| "Sans 11".to_string())
+}
+
+/// Splits a font name such as "DejaVu Sans Mono Bold 12" into its parts.
+fn font_parts(font: &str) -> FontParts {
+    use glib::translate::IntoGlib;
+    let desc = pango::FontDescription::from_string(font);
+    let size = desc.size();
+    FontParts {
+        family: desc.family().map(|f| f.to_string()).unwrap_or_else(|| "Sans".to_string()),
+        size_pt: (size > 0 && !desc.is_size_absolute()).then(|| size as f64 / pango::SCALE as f64),
+        weight: desc.weight().into_glib(),
+        italic: matches!(desc.style(), pango::Style::Italic | pango::Style::Oblique),
+    }
 }
 
 impl Ui {
-    /// Fills the page list and selects `select` (or the first page).
-    fn reload_list(&self, select: Option<&str>) {
-        let pages = match self.state.borrow().notebook.pages() {
-            Ok(p) => p,
-            Err(e) => {
-                self.set_status(&format!("Can't read the notes folder: {e}"));
-                return;
-            }
-        };
+    /// Fills the left-hand list: all pages as a tree, or search results while searching.
+    fn reload_list(&self) {
         while let Some(row) = self.list.row_at_index(0) {
             self.list.remove(&row);
         }
+        let query = self.search.text().to_string();
+        let current = self.state.borrow().current.clone();
         let mut to_select = None;
-        for name in &pages {
-            let label = gtk::Label::builder().label(name).xalign(0.0).build();
-            let row = gtk::ListBoxRow::builder().child(&label).build();
-            row.set_widget_name(name);
-            self.list.append(&row);
-            if Some(name.as_str()) == select {
-                to_select = Some(row);
+
+        if query.trim().is_empty() {
+            let pages = self.state.borrow().notebook.pages();
+            let pages = match pages {
+                Ok(p) => p,
+                Err(e) => {
+                    self.set_status(&format!("Can't read the notes folder: {e}"));
+                    return;
+                }
+            };
+            for id in &pages {
+                let label = gtk::Label::builder()
+                    .label(storage::page_title(id))
+                    .xalign(0.0)
+                    .ellipsize(pango::EllipsizeMode::End)
+                    .margin_start(16 * storage::depth(id) as i32)
+                    .tooltip_text(id.as_str())
+                    .build();
+                let row = gtk::ListBoxRow::builder().child(&label).build();
+                row.set_widget_name(id);
+                self.list.append(&row);
+                if current.as_deref() == Some(id.as_str()) {
+                    to_select = Some(row);
+                }
             }
+        } else {
+            let hits = self.state.borrow().notebook.search(&query);
+            let hits = match hits {
+                Ok(h) => h,
+                Err(e) => {
+                    self.set_status(&format!("Search failed: {e}"));
+                    return;
+                }
+            };
+            for hit in &hits {
+                let title = gtk::Label::builder()
+                    .label(hit.page.replace('/', " › "))
+                    .xalign(0.0)
+                    .ellipsize(pango::EllipsizeMode::Start)
+                    .build();
+                title.add_css_class("heading");
+                let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                col.append(&title);
+                if !hit.line.is_empty() {
+                    let line = gtk::Label::builder()
+                        .label(hit.line.as_str())
+                        .xalign(0.0)
+                        .ellipsize(pango::EllipsizeMode::End)
+                        .build();
+                    line.add_css_class("dim-label");
+                    col.append(&line);
+                }
+                let row = gtk::ListBoxRow::builder().child(&col).build();
+                row.set_widget_name(&hit.page);
+                self.list.append(&row);
+            }
+            let n = hits.len();
+            self.set_status(&match n {
+                0 => "No pages match".to_string(),
+                1 => "1 page matches".to_string(),
+                _ => format!("{n} pages match"),
+            });
         }
-        let to_select = to_select.or_else(|| self.list.row_at_index(0));
         if let Some(row) = to_select {
             self.list.select_row(Some(&row));
         }
     }
 
-    /// Saves the current page (if changed) and shows `name` in the editor.
-    fn open_page(&self, name: &str) {
-        if self.state.borrow().current.as_deref() == Some(name) {
+    /// Saves the current page (if changed) and shows page `id` in the editor.
+    /// `remember` puts the old page on the Back list.
+    fn open_page(&self, id: &str, remember: bool) {
+        if self.state.borrow().current.as_deref() == Some(id) {
             return;
         }
-        self.save();
-        let text = match self.state.borrow().notebook.read(name) {
+        if !self.save() {
+            return; // Don't leave a page whose changes couldn't be saved.
+        }
+        let text = self.state.borrow().notebook.read(id);
+        let text = match text {
             Ok(t) => t,
             Err(e) => {
-                self.set_status(&format!("Can't open \"{name}\": {e}"));
+                self.set_status(&format!("Can't open \"{id}\": {e}"));
                 return;
             }
         };
         {
             let mut st = self.state.borrow_mut();
+            if remember {
+                if let Some(old) = st.current.take() {
+                    st.history.push(old);
+                    if st.history.len() > HISTORY_LIMIT {
+                        st.history.remove(0);
+                    }
+                }
+            }
             st.loading = true;
-            st.current = Some(name.to_string());
+            st.current = Some(id.to_string());
             st.dirty = false;
         }
         self.buffer.set_text(&text);
         self.buffer.place_cursor(&self.buffer.start_iter());
         self.state.borrow_mut().loading = false;
         self.update_title();
+        self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        self.reload_list();
+    }
+
+    fn go_back(&self) {
+        let prev = self.state.borrow_mut().history.pop();
+        if let Some(prev) = prev {
+            self.open_page(&prev, false);
+            self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        }
     }
 
     /// Saves the current page if it has changes. Returns false if saving failed.
     fn save(&self) -> bool {
-        let (name, dirty) = {
+        let (id, dirty) = {
             let st = self.state.borrow();
             (st.current.clone(), st.dirty)
         };
-        let Some(name) = name else { return true };
+        let Some(id) = id else { return true };
         if !dirty {
             return true;
         }
         let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
-        let result = self.state.borrow().notebook.write(&name, &text);
+        let result = self.state.borrow().notebook.write(&id, &text);
         match result {
             Ok(()) => {
                 self.state.borrow_mut().dirty = false;
                 self.update_title();
-                self.set_status(&format!("Saved \"{name}\""));
+                self.set_status(&format!("Saved \"{id}\""));
                 true
             }
             Err(e) => {
-                self.set_status(&format!("Could not save \"{name}\": {e}"));
+                self.set_status(&format!("Could not save \"{id}\": {e}"));
                 false
             }
         }
     }
 
-    /// Window title: "Page – My TXT", with a * when there are unsaved changes.
+    /// Colours every [[link]] in the editor.
+    fn highlight_links(&self) {
+        let (start, end) = self.buffer.bounds();
+        self.buffer.remove_tag(&self.link_tag, &start, &end);
+        let text = self.buffer.text(&start, &end, false);
+        for link in storage::find_links(&text) {
+            let a = self.buffer.iter_at_offset(link.start as i32);
+            let b = self.buffer.iter_at_offset(link.end as i32);
+            self.buffer.apply_tag(&self.link_tag, &a, &b);
+        }
+    }
+
+    /// The name of the link under the mouse at (x, y), if there is one.
+    fn link_at(&self, x: f64, y: f64) -> Option<String> {
+        let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let iter = self.text_view.iter_at_location(bx, by)?;
+        if !iter.has_tag(&self.link_tag) {
+            return None;
+        }
+        let offset = iter.offset() as usize;
+        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+        storage::find_links(&text)
+            .into_iter()
+            .find(|l| l.start <= offset && offset < l.end)
+            .map(|l| l.name)
+    }
+
+    /// Opens the page a link points to, creating it as a sub-page if it doesn't exist yet.
+    fn follow_link(&self, name: &str) {
+        let Some(from) = self.state.borrow().current.clone() else { return };
+        // Save first, so the link itself is on disk before we leave the page.
+        if !self.save() {
+            return;
+        }
+        let resolved = self.state.borrow().notebook.resolve_link(&from, name);
+        let (id, exists) = match resolved {
+            Ok(r) => r,
+            Err(e) => {
+                self.set_status(&e.to_string());
+                return;
+            }
+        };
+        if !exists {
+            let made = self.state.borrow().notebook.write(&id, "");
+            if let Err(e) = made {
+                self.set_status(&format!("Could not create \"{id}\": {e}"));
+                return;
+            }
+        }
+        self.open_page(&id, true);
+        if !exists {
+            self.set_status(&format!("Created new sub-page \"{id}\""));
+        }
+    }
+
+    /// The "Add link" button: links to an existing page with that name, or makes a new sub-page.
+    fn add_link(&self, wanted: &str) -> std::io::Result<String> {
+        let name = storage::valid_page_name(wanted)?;
+        let Some(current) = self.state.borrow().current.clone() else {
+            return Err(std::io::Error::other("Open a page first"));
+        };
+        let (id, exists) = self.state.borrow().notebook.resolve_link(&current, &name)?;
+        if !exists {
+            self.state.borrow().notebook.create(Some(&current), &name)?;
+        }
+        self.buffer.insert_at_cursor(&storage::link_text(&name));
+        self.save();
+        self.reload_list();
+        Ok(if exists {
+            format!("Linked to \"{id}\"")
+        } else {
+            format!("Created sub-page \"{id}\". Click the link to open it.")
+        })
+    }
+
+    /// Selects the first place `query` appears in the page and scrolls to it.
+    fn select_text(&self, query: &str) {
+        let found = self
+            .buffer
+            .start_iter()
+            .forward_search(query, gtk::TextSearchFlags::CASE_INSENSITIVE, None);
+        if let Some((start, end)) = found {
+            self.buffer.select_range(&start, &end);
+            let view = self.text_view.clone();
+            let mark = self.buffer.get_insert();
+            glib::idle_add_local_once(move || view.scroll_to_mark(&mark, 0.1, false, 0.0, 0.0));
+        }
+    }
+
+    /// Window title: "Recipes › Soups – My TXT", with a * when there are unsaved changes.
     fn update_title(&self) {
         let st = self.state.borrow();
         let title = match &st.current {
-            Some(name) if st.dirty => format!("*{name} – My TXT"),
-            Some(name) => format!("{name} – My TXT"),
+            Some(id) => {
+                let path = id.replace('/', " › ");
+                let star = if st.dirty { "*" } else { "" };
+                format!("{star}{path} – My TXT")
+            }
             None => "My TXT".to_string(),
         };
         self.window.set_title(Some(&title));
@@ -316,5 +732,178 @@ impl Ui {
 
     fn set_status(&self, msg: &str) {
         self.status.set_text(msg);
+    }
+
+    /// Puts the current settings into effect: fonts and dark mode.
+    fn apply_settings(&self) {
+        let s = self.settings.borrow();
+        let mut css = String::new();
+        if !s.interface_font.is_empty() {
+            css.push_str(&settings::font_css("window", &font_parts(&s.interface_font)));
+        }
+        if !s.editor_font.is_empty() {
+            css.push_str(&settings::font_css("textview.mytxt-editor", &font_parts(&s.editor_font)));
+        } else if !s.interface_font.is_empty() {
+            // Keep the typing area on the system font when only the interface font is changed.
+            css.push_str(&settings::font_css("textview.mytxt-editor", &font_parts(&system_font())));
+        }
+        self.css.load_from_data(&css);
+        if let Some(gs) = gtk::Settings::default() {
+            gs.set_gtk_application_prefer_dark_theme(s.dark_mode);
+        }
+    }
+
+    /// Changes a setting, saves it to disk and puts it into effect.
+    fn change_settings(&self, f: impl FnOnce(&mut Settings)) {
+        f(&mut self.settings.borrow_mut());
+        let result = self.settings.borrow().save(&self.settings_path);
+        if let Err(e) = result {
+            self.set_status(&format!("Could not save settings: {e}"));
+        }
+        self.apply_settings();
+    }
+
+    /// Ctrl+Plus / Ctrl+Minus: make the typing font bigger or smaller.
+    fn zoom(&self, steps: i32) {
+        let current = {
+            let f = self.settings.borrow().editor_font.clone();
+            if f.is_empty() { system_font() } else { f }
+        };
+        let mut desc = pango::FontDescription::from_string(&current);
+        let size = if desc.size() > 0 { desc.size() as f64 / pango::SCALE as f64 } else { 11.0 };
+        let new_size = settings::zoom(size, steps);
+        desc.set_size((new_size * pango::SCALE as f64) as i32);
+        let font = desc.to_string();
+        self.change_settings(|s| s.editor_font = font);
+        self.set_status(&format!("Text size {new_size} pt"));
+    }
+
+    /// The Settings window.
+    fn show_settings(self: &Rc<Self>) {
+        let win = gtk::Window::builder()
+            .title("Settings")
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .build();
+
+        let grid = gtk::Grid::builder()
+            .row_spacing(12)
+            .column_spacing(18)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let label = |text: &str| gtk::Label::builder().label(text).xalign(0.0).build();
+
+        let current = self.settings.borrow().clone();
+        let or_system = |f: &str| if f.is_empty() { system_font() } else { f.to_string() };
+
+        // Font for the text you type.
+        let editor_font = gtk::FontButton::new();
+        editor_font.set_font(&or_system(&current.editor_font));
+        editor_font.set_title("Font for your text");
+        {
+            let ui = self.clone();
+            editor_font.connect_font_set(move |b| {
+                let f = b.font().map(|f| f.to_string()).unwrap_or_default();
+                ui.change_settings(|s| s.editor_font = f);
+            });
+        }
+        grid.attach(&label("Text font and size"), 0, 0, 1, 1);
+        grid.attach(&editor_font, 1, 0, 1, 1);
+
+        // Font for menus, buttons and the page list.
+        let interface_font = gtk::FontButton::new();
+        interface_font.set_font(&or_system(&current.interface_font));
+        interface_font.set_title("Font for menus and the page list");
+        {
+            let ui = self.clone();
+            interface_font.connect_font_set(move |b| {
+                let f = b.font().map(|f| f.to_string()).unwrap_or_default();
+                ui.change_settings(|s| s.interface_font = f);
+            });
+        }
+        grid.attach(&label("Menu and page list font"), 0, 1, 1, 1);
+        grid.attach(&interface_font, 1, 1, 1, 1);
+
+        // Dark mode.
+        let dark = gtk::Switch::builder().active(current.dark_mode).halign(gtk::Align::Start).build();
+        {
+            let ui = self.clone();
+            dark.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.dark_mode = on);
+            });
+        }
+        grid.attach(&label("Dark mode"), 0, 2, 1, 1);
+        grid.attach(&dark, 1, 2, 1, 1);
+
+        // Start full screen.
+        let fullscreen = gtk::Switch::builder()
+            .active(current.start_fullscreen)
+            .halign(gtk::Align::Start)
+            .build();
+        {
+            let ui = self.clone();
+            fullscreen.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.start_fullscreen = on);
+            });
+        }
+        grid.attach(&label("Start full screen"), 0, 3, 1, 1);
+        grid.attach(&fullscreen, 1, 3, 1, 1);
+
+        let hint = gtk::Label::builder()
+            .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
+            .xalign(0.0)
+            .build();
+        hint.add_css_class("dim-label");
+        grid.attach(&hint, 0, 4, 2, 1);
+
+        // Back to the system fonts.
+        let reset = gtk::Button::with_label("Use system fonts");
+        {
+            let ui = self.clone();
+            let (e, i) = (editor_font.clone(), interface_font.clone());
+            reset.connect_clicked(move |_| {
+                ui.change_settings(|s| {
+                    s.editor_font.clear();
+                    s.interface_font.clear();
+                });
+                e.set_font(&system_font());
+                i.set_font(&system_font());
+            });
+        }
+        let close = gtk::Button::with_label("Close");
+        close.add_css_class("suggested-action");
+        {
+            let win = win.clone();
+            close.connect_clicked(move |_| win.close());
+        }
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&reset);
+        buttons.append(&close);
+        grid.attach(&buttons, 0, 5, 2, 1);
+
+        // Escape closes the Settings window.
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+
+        win.set_child(Some(&grid));
+        win.present();
     }
 }
