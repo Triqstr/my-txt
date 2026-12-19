@@ -11,7 +11,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
 
 ## The window
 
-- Toolbar along the top: Back, New page (+), Add link, Page menu, then on the right Search, Save, Donate, Help and Settings.
+- Toolbar along the top: Back, New page (+), Open file, Add link, Page menu, then on the right Search, Save, Donate, Help and Settings.
 - Page list on the left: all your pages, with sub-pages indented under their page. Click a page to open it.
 - The text of the open page on the right.
 - A message line along the bottom.
@@ -26,6 +26,31 @@ The heart Donate button in the toolbar opens that page in your web browser.
   ~/MyTXT/Recipes/Soups.txt
   ~/MyTXT/Recipes/Soups/Tomato.txt
 - Sub-pages can have their own sub-pages, as deep as you like.
+
+## Open other .txt files
+
+You can open and edit any text file on your computer, not just the pages in ~/MyTXT.
+
+- Open file button (the folder icon) or Ctrl+O: pick a file. The list shows Text files; choose All files in the list to see every file.
+- From your file manager: right-click a .txt file and choose Open With, then My TXT. If My TXT is already open, the file opens in the same window.
+- From a terminal: my-txt path/to/file.txt
+- The file is edited where it is, and it saves by itself like a page. The title bar shows its name and folder.
+- A .txt file inside your notes folder opens as that page.
+- Files written by older Windows programs (Latin-1 text, or with a byte order mark) open correctly and are saved back the same way.
+- A file you don't have permission to change opens read-only. Pictures and other files that are not plain text are not opened.
+- In an opened file, a [[Name]] link opens Name.txt from the same folder, or else your page called Name. Add link, Rename page and Delete page work on pages in your notes folder only.
+- Back (Alt+Left) returns to the page or file you had open before.
+
+## Selecting text with Ctrl and Alt
+
+Besides dragging with the mouse and Shift+click, you can select text with two clicks:
+
+- Mark the start, then Ctrl: click where the text starts, then hold Ctrl and click (or double-click) where it ends. Everything in between is selected.
+- Mark the end, then Alt: click where the text ends, then hold Alt and click (or double-click) where it starts.
+- Text at the left margin: you don't need to click first. Hold Ctrl and double-click where the text ends; it is selected from the left margin of that line.
+- Text at the right margin: hold Alt and double-click where the text starts; it is selected to the right margin of that line.
+- The start or end click counts until you type or move the cursor with the keys.
+- If Alt+click moves the window instead of selecting, your desktop uses Alt for moving windows. Use Shift+click instead, or turn that off in your desktop's window settings.
 
 ## Links and sub-pages
 
@@ -92,6 +117,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 ## Keys
 
 - F1: this help
+- Ctrl+O: open any .txt file
 - Ctrl+S: save now
 - Ctrl+L: add a link to a sub-page at the cursor
 - F2: rename the page
@@ -100,3 +126,5 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Ctrl+Plus / Ctrl+Minus: bigger or smaller text
 - F11: full screen on or off
 - Ctrl+,: Settings (Escape closes it)
+- Ctrl+click / Ctrl+double-click: select from where you clicked (or from the left margin) to here
+- Alt+click / Alt+double-click: select from here to where you clicked (or to the right margin)

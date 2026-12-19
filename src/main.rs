@@ -5,6 +5,7 @@ mod help;
 mod settings;
 mod spell;
 mod storage;
+mod textfile;
 mod updater;
 
 #[cfg(feature = "gui")]

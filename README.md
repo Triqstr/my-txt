@@ -53,11 +53,28 @@ install their package, for example:
 
 Words inside `[[links]]`, web addresses, and words with numbers are not checked.
 
+## Open other .txt files
+
+The **Open** button (Ctrl+O) opens any text file on your computer, not just
+pages in `~/MyTXT`. You can also right-click a .txt file in your file manager
+and choose **Open With → My TXT**, or run `my-txt path/to/file.txt`.
+The file is edited and saved where it is. A file inside your notes folder
+opens as that page.
+
+## Selecting text with Ctrl and Alt
+
+- Click where the text starts, then hold **Ctrl** and click (or double-click)
+  where it ends.
+- Or click where it ends, then hold **Alt** and click (or double-click) where it starts.
+- With no starting click, **Ctrl**+double-click selects from the left margin
+  to the click, and **Alt**+double-click from the click to the right margin.
+
 ## Status
 
-Version 0.4: sub-pages, links, autosave, search, Back, Settings
+Version 0.5: sub-pages, links, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
-an icon and menu entry, and Check for updates.
+an icon and menu entry, Check for updates, opening any .txt file, and
+Ctrl/Alt click selecting.
 
 ## Install
 

@@ -1,6 +1,6 @@
 //! The My TXT window: page list on the left, the page text on the right.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
 use crate::storage::{self, Notebook, HOME_PAGE};
+use crate::textfile::{self, Encoding};
 use crate::updater::{self, CheckResult};
 
 const APP_ID: &str = "io.github.Triqstr.MyTXT";
@@ -28,8 +29,11 @@ const HISTORY_LIMIT: usize = 50;
 /// What the window is showing right now.
 struct State {
     notebook: Notebook,
-    /// The page in the editor (its id, such as `Recipes/Soups`).
+    /// The page in the editor (its id, such as `Recipes/Soups`), or for a file from
+    /// outside the notes folder, its full path (such as `/home/john/list.txt`).
     current: Option<String>,
+    /// How the open file is stored on disk (outside files only; pages are always UTF-8).
+    encoding: Encoding,
     /// True when the editor has changes that are not saved yet.
     dirty: bool,
     /// True while we fill the editor from a file, so that doesn't count as a change.
@@ -54,6 +58,13 @@ struct Ui {
     spell_pending: std::cell::Cell<bool>,
     /// The misspelled word that was right-clicked: (start, end, word).
     spell_target: RefCell<Option<(i32, i32, String)>>,
+    /// Where the text was last clicked: the start (or end) for Ctrl+click / Alt+click selecting.
+    select_mark: gtk::TextMark,
+    /// The Open file window while it is showing (GTK closes it if nothing holds on to it).
+    #[allow(deprecated)]
+    file_chooser: RefCell<Option<gtk::FileChooserNative>>,
+    /// True while `select_mark` counts: from a plain click until the next key press.
+    mark_active: Cell<bool>,
     /// True once dark mode has been set (on or off) by My TXT.
     dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
@@ -66,9 +77,29 @@ struct Ui {
     css: gtk::CssProvider,
 }
 
+thread_local! {
+    /// The window's state, once the window is made (there is only ever one window).
+    static UI: RefCell<Option<Rc<Ui>>> = const { RefCell::new(None) };
+}
+
 pub fn run() -> ExitCode {
-    let app = gtk::Application::builder().application_id(APP_ID).build();
+    // HANDLES_OPEN: `my-txt file.txt`, and "Open With My TXT" in the file manager,
+    // open that file. If My TXT is already running, the file opens in that window.
+    let app = gtk::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     app.connect_activate(build_window);
+    app.connect_open(|app, files, _| {
+        build_window(app);
+        let Some(ui) = UI.with(|u| u.borrow().clone()) else { return };
+        for file in files {
+            match file.path() {
+                Some(path) => ui.open_file(&path),
+                None => ui.set_status(&format!("Only files on this computer can be opened ({})", file.uri())),
+            }
+        }
+    });
     if app.run() == glib::ExitCode::SUCCESS {
         ExitCode::SUCCESS
     } else {
@@ -117,7 +148,7 @@ fn build_window(app: &gtk::Application) {
         .build();
 
     // ---- Toolbar ----
-    // Left: Back, New page, Add link, Page.   Right: Search, Save, Donate, Help, Settings.
+    // Left: Back, New page, Open file, Add link, Page.   Right: Search, Save, Donate, Help, Settings.
     // It sits inside the window (not in the title bar), so it stays visible in full screen
     // and the desktop's own title bar shows the page name.
     let toolbar = gtk::Box::builder()
@@ -146,6 +177,11 @@ fn build_window(app: &gtk::Application) {
     let link_button = gtk::MenuButton::builder()
         .label("Add link")
         .tooltip_text("Add a link to a sub-page (Ctrl+L)")
+        .build();
+    let open_button = gtk::Button::builder()
+        .icon_name("document-open-symbolic")
+        .tooltip_text("Open any .txt file on your computer (Ctrl+O)")
+        .action_name("win.open-file")
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
@@ -179,6 +215,7 @@ fn build_window(app: &gtk::Application) {
     for w in [
         back_button.upcast_ref::<gtk::Widget>(),
         new_button.upcast_ref(),
+        open_button.upcast_ref(),
         link_button.upcast_ref(),
         page_button.upcast_ref(),
         spacer.upcast_ref(),
@@ -215,7 +252,10 @@ fn build_window(app: &gtk::Application) {
     // ---- Right: the page text ----
     let text_view = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
-        .left_margin(12)
+        // Wider than the right margin: GTK lets the divider beside the page list be
+        // grabbed up to about 15 pixels into the text, which would swallow clicks
+        // at the very start of a line.
+        .left_margin(24)
         .right_margin(12)
         .top_margin(12)
         .bottom_margin(12)
@@ -234,6 +274,7 @@ fn build_window(app: &gtk::Application) {
         .underline_rgba(&gtk::gdk::RGBA::new(0.88, 0.11, 0.14, 1.0))
         .build();
     buffer.tag_table().add(&spell_tag);
+    let select_mark = buffer.create_mark(Some("mytxt-select-mark"), &buffer.start_iter(), true);
     let text_scroll = gtk::ScrolledWindow::builder()
         .child(&text_view)
         .hexpand(true)
@@ -274,6 +315,9 @@ fn build_window(app: &gtk::Application) {
         speller: RefCell::new(None),
         spell_pending: std::cell::Cell::new(false),
         spell_target: RefCell::new(None),
+        select_mark,
+        mark_active: Cell::new(false),
+        file_chooser: RefCell::new(None),
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
@@ -281,6 +325,7 @@ fn build_window(app: &gtk::Application) {
         state: RefCell::new(State {
             notebook,
             current: None,
+            encoding: Encoding::Utf8,
             dirty: false,
             loading: false,
             autosave_pending: false,
@@ -338,15 +383,68 @@ fn build_window(app: &gtk::Application) {
         let ui = ui.clone();
         let click = gtk::GestureClick::new();
         click.set_button(1);
-        click.connect_released(move |_, _, x, y| {
+        click.connect_released(move |gesture, _, x, y| {
             if ui.buffer.has_selection() {
                 return; // The user was selecting text, not clicking.
+            }
+            let mods = gesture.current_event_state();
+            if mods.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK) {
+                return; // Ctrl+click and Alt+click select text instead.
             }
             if let Some(name) = ui.link_at(x, y) {
                 ui.follow_link(&name);
             }
         });
         text_view.add_controller(click);
+    }
+
+    // Selecting with the mouse and Ctrl or Alt:
+    //   click where the text starts, then Ctrl+click (or Ctrl+double-click) where it ends;
+    //   or click where it ends, then Alt+click (or Alt+double-click) where it starts.
+    // With no starting click, Ctrl selects from the left margin to the click,
+    // and Alt from the click to the right margin.
+    {
+        let ui_click = ui.clone();
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        // Run before the text box's own clicking, so it doesn't move the cursor first.
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.connect_pressed(move |gesture, _, x, y| {
+            let ui = &ui_click;
+            let mods = gesture.current_event_state();
+            let ctrl = mods.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            let alt = mods.contains(gtk::gdk::ModifierType::ALT_MASK);
+            let iter = ui.iter_at_click(x, y);
+            if ctrl == alt {
+                // A plain click (or one with Shift): remember it as the mark.
+                if !mods.intersects(gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK) {
+                    ui.buffer.move_mark(&ui.select_mark, &iter);
+                    ui.mark_active.set(true);
+                }
+                return;
+            }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            ui.select_with_mark(&iter, ctrl);
+            ui.text_view.grab_focus();
+        });
+        text_view.add_controller(click);
+
+        // Typing or moving with the keys forgets the mark (Ctrl, Alt and Shift themselves don't).
+        let ui = ui.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            use gtk::gdk::Key;
+            let modifier_key = [
+                Key::Control_L, Key::Control_R, Key::Alt_L, Key::Alt_R, Key::Shift_L, Key::Shift_R,
+                Key::Meta_L, Key::Meta_R, Key::Super_L, Key::Super_R, Key::ISO_Level3_Shift,
+            ]
+            .contains(&key);
+            if !modifier_key {
+                ui.mark_active.set(false);
+            }
+            glib::Propagation::Proceed
+        });
+        text_view.add_controller(keys);
     }
 
     // Right-click on a misspelled word: put suggestions at the top of the usual menu.
@@ -462,6 +560,10 @@ fn build_window(app: &gtk::Application) {
         add_action("find", &["<Control>f"], Box::new(move || {
             search.grab_focus();
         }));
+    }
+    {
+        let ui = ui.clone();
+        add_action("open-file", &["<Control>o"], Box::new(move || ui.choose_file()));
     }
     {
         let link_button = link_button.clone();
@@ -586,6 +688,7 @@ fn build_window(app: &gtk::Application) {
     }
     window.present();
     ui.text_view.grab_focus();
+    UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
 }
 
 /// Asks GTK for its dark (or normal) style.
@@ -715,8 +818,13 @@ impl Ui {
         if !self.save() {
             return; // Don't leave a page whose changes couldn't be saved.
         }
-        let text = self.state.borrow().notebook.read(id);
-        let text = match text {
+        let external = textfile::is_external(id);
+        let read = if external {
+            textfile::read(std::path::Path::new(id))
+        } else {
+            self.state.borrow().notebook.read(id).map(|t| (t, Encoding::Utf8))
+        };
+        let (text, encoding) = match read {
             Ok(t) => t,
             Err(e) => {
                 self.set_status(&format!("Can't open \"{id}\": {e}"));
@@ -735,11 +843,25 @@ impl Ui {
             }
             st.loading = true;
             st.current = Some(id.to_string());
+            st.encoding = encoding;
             st.dirty = false;
         }
         self.buffer.set_text(&text);
         self.buffer.place_cursor(&self.buffer.start_iter());
+        self.mark_active.set(false);
         self.state.borrow_mut().loading = false;
+        // A file this user may not change opens read-only, so typing can't be lost.
+        let writable = !external || textfile::is_writable(std::path::Path::new(id));
+        self.text_view.set_editable(writable);
+        if external {
+            let mut msg = format!("Opened {id}");
+            if !writable {
+                msg.push_str(" (read-only: you don't have permission to change it)");
+            } else if encoding == Encoding::Latin1 {
+                msg.push_str(" (Latin-1 text; it is saved back the same way)");
+            }
+            self.set_status(&msg);
+        }
         self.update_title();
         self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
         self.reload_list();
@@ -830,6 +952,10 @@ impl Ui {
     /// "Rename page…": asks for the new name.
     fn ask_rename(self: &Rc<Self>) {
         let Some(id) = self.state.borrow().current.clone() else { return };
+        if textfile::is_external(&id) {
+            self.set_status("Rename works on pages in your notes folder. Rename other files in your file manager.");
+            return;
+        }
         let ui = self.clone();
         self.ask(
             "Rename page",
@@ -874,6 +1000,10 @@ impl Ui {
     /// "Delete page…": asks first, saying how many sub-pages go with it.
     fn ask_delete(self: &Rc<Self>) {
         let Some(id) = self.state.borrow().current.clone() else { return };
+        if textfile::is_external(&id) {
+            self.set_status("Delete works on pages in your notes folder. Delete other files in your file manager.");
+            return;
+        }
         let subs = self.state.borrow().notebook.subtree(&id).map(|t| t.len().saturating_sub(1)).unwrap_or(0);
         let title = storage::page_title(&id);
         let message = match subs {
@@ -949,7 +1079,14 @@ impl Ui {
             return true;
         }
         let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
-        let result = self.state.borrow().notebook.write(&id, &text);
+        let result = if textfile::is_external(&id) {
+            let encoding = self.state.borrow().encoding;
+            textfile::write(std::path::Path::new(&id), &text, encoding).map(|used| {
+                self.state.borrow_mut().encoding = used;
+            })
+        } else {
+            self.state.borrow().notebook.write(&id, &text)
+        };
         match result {
             Ok(()) => {
                 self.state.borrow_mut().dirty = false;
@@ -1117,6 +1254,20 @@ impl Ui {
         if !self.save() {
             return;
         }
+        if textfile::is_external(&from) {
+            // In a file from outside the notes folder, [[Name]] opens Name.txt beside it,
+            // or else a top-level page called Name.
+            if let Some(path) = textfile::sibling_link(std::path::Path::new(&from), name) {
+                self.open_file(&path);
+                return;
+            }
+            let top = self.state.borrow().notebook.resolve_link(storage::HOME_PAGE, name);
+            match top {
+                Ok((id, true)) => self.open_page(&id, true),
+                _ => self.set_status(&format!("There is no {name}.txt beside this file, and no page called \"{name}\"")),
+            }
+            return;
+        }
         let resolved = self.state.borrow().notebook.resolve_link(&from, name);
         let (id, exists) = match resolved {
             Ok(r) => r,
@@ -1144,6 +1295,11 @@ impl Ui {
         let Some(current) = self.state.borrow().current.clone() else {
             return Err(std::io::Error::other("Open a page first"));
         };
+        if textfile::is_external(&current) {
+            return Err(std::io::Error::other(
+                "Sub-pages can only be added to pages in your notes folder. You can still type [[Name]] to link to Name.txt beside this file.",
+            ));
+        }
         let (id, exists) = self.state.borrow().notebook.resolve_link(&current, &name)?;
         if !exists {
             self.state.borrow().notebook.create(Some(&current), &name)?;
@@ -1156,6 +1312,121 @@ impl Ui {
         } else {
             format!("Created sub-page \"{id}\". Click the link to open it.")
         })
+    }
+
+    /// Opens a file from anywhere on the computer. A .txt file inside the notes
+    /// folder opens as that page, so it keeps its links and sub-pages.
+    fn open_file(&self, path: &std::path::Path) {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if path.is_dir() {
+            self.set_status(&format!("{} is a folder, not a file", path.display()));
+            return;
+        }
+        let page = textfile::page_id_in(self.state.borrow().notebook.root(), &path);
+        match page {
+            Some(id) => self.open_page(&id, true),
+            None => match path.to_str() {
+                Some(p) => self.open_page(p, true),
+                None => self.set_status("My TXT can't open files whose names aren't valid text"),
+            },
+        }
+        self.window.present();
+    }
+
+    /// The Open button (Ctrl+O): pick a file to open.
+    #[allow(deprecated)] // FileChooserNative still works, and runs on the older GTK of Debian 12.
+    fn choose_file(self: &Rc<Self>) {
+        let chooser = gtk::FileChooserNative::new(
+            Some("Open a text file"),
+            Some(&self.window),
+            gtk::FileChooserAction::Open,
+            Some("_Open"),
+            Some("_Cancel"),
+        );
+        let text = gtk::FileFilter::new();
+        text.set_name(Some("Text files"));
+        text.add_mime_type("text/plain");
+        text.add_pattern("*.txt");
+        chooser.add_filter(&text);
+        let all = gtk::FileFilter::new();
+        all.set_name(Some("All files"));
+        all.add_pattern("*");
+        chooser.add_filter(&all);
+        // Start in the folder of the file that is open, or in the home folder.
+        let current = self.state.borrow().current.clone();
+        let start = current
+            .filter(|c| textfile::is_external(c))
+            .and_then(|c| std::path::Path::new(&c).parent().map(|p| p.to_path_buf()))
+            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
+        if let Some(dir) = start {
+            let _ = chooser.set_current_folder(Some(&gio::File::for_path(dir)));
+        }
+        let ui = self.clone();
+        chooser.connect_response(move |chooser, response| {
+            if response == gtk::ResponseType::Accept {
+                if let Some(path) = chooser.file().and_then(|f| f.path()) {
+                    ui.open_file(&path);
+                    ui.text_view.grab_focus();
+                }
+            }
+            chooser.destroy();
+            ui.file_chooser.borrow_mut().take();
+        });
+        chooser.show();
+        *self.file_chooser.borrow_mut() = Some(chooser);
+    }
+
+    /// The place in the text nearest to a click at (x, y), also when the click is
+    /// past the end of a line, on an empty line, or below the last line.
+    fn iter_at_click(&self, x: f64, y: f64) -> gtk::TextIter {
+        use glib::translate::{ToGlibPtr, ToGlibPtrMut, Uninitialized};
+        let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        // GTK always fills in the nearest place; the Rust wrapper only hands it back
+        // when the click is right on a letter, so ask GTK directly.
+        unsafe {
+            let mut iter = gtk::TextIter::uninitialized();
+            gtk::ffi::gtk_text_view_get_iter_at_location(
+                self.text_view.to_glib_none().0,
+                iter.to_glib_none_mut().0,
+                bx,
+                by,
+            );
+            iter
+        }
+    }
+
+    /// Ctrl+click or Alt+click at `at`: selects from the mark (the last plain click)
+    /// to there. Ctrl selects back to a mark before `at`, or to the left margin;
+    /// Alt selects on to a mark after `at`, or to the right margin.
+    fn select_with_mark(&self, at: &gtk::TextIter, ctrl: bool) {
+        let mark = self.mark_active.get().then(|| self.buffer.iter_at_mark(&self.select_mark));
+        let (start, end) = if ctrl {
+            let start = match mark {
+                Some(m) if m.offset() < at.offset() => m,
+                _ => {
+                    let mut line_start = *at;
+                    self.text_view.backward_display_line_start(&mut line_start);
+                    line_start
+                }
+            };
+            (start, *at)
+        } else {
+            let end = match mark {
+                Some(m) if m.offset() > at.offset() => m,
+                _ => {
+                    let mut line_end = *at;
+                    self.text_view.forward_display_line_end(&mut line_end);
+                    line_end
+                }
+            };
+            (*at, end)
+        };
+        // The cursor goes where you clicked; the other end stays put.
+        if ctrl {
+            self.buffer.select_range(&end, &start);
+        } else {
+            self.buffer.select_range(&start, &end);
+        }
     }
 
     /// Selects the first place `query` appears in the page and scrolls to it.
@@ -1177,7 +1448,11 @@ impl Ui {
         let st = self.state.borrow();
         let title = match &st.current {
             Some(id) => {
-                let path = id.replace('/', " › ");
+                let path = if textfile::is_external(id) {
+                    textfile::display_name(std::path::Path::new(id))
+                } else {
+                    id.replace('/', " › ")
+                };
                 let star = if st.dirty { "*" } else { "" };
                 format!("{star}{path} – My TXT")
             }
