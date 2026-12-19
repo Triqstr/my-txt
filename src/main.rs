@@ -1,6 +1,7 @@
 // Without the window, most of the page code has no caller outside the tests.
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
+mod help;
 mod settings;
 mod spell;
 mod storage;

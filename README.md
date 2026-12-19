@@ -3,6 +3,18 @@
 A plain-text notes editor for Sparky Linux. Every page is a `.txt` file in
 your notes folder (`~/MyTXT`), so your notes stay readable in any editor.
 
+## Support My TXT
+
+My TXT is free. If you find it useful, you can buy me a coffee at
+**https://ko-fi.com/futureflow** (there is also a heart **Donate** button in the toolbar).
+
+## Help
+
+The full guide to every feature is in [HELP.md](HELP.md). In the program,
+click the **Help** button or press **F1** to read it. When a feature is added,
+HELP.md is updated too (`cargo test` checks that every keyboard shortcut and
+every setting is described there).
+
 ## Pages and sub-pages
 
 A page's sub-pages live in a folder with the same name beside it:
@@ -176,6 +188,7 @@ To try it without touching your real notes, point it at a scratch folder:
 
 ## Keys
 
+- F1: Help
 - Ctrl+S: save now (pages also save by themselves 1.5 seconds after you stop typing)
 - Ctrl+L: add a link to a sub-page at the cursor
 - F2: rename the page

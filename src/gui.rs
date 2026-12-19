@@ -11,6 +11,7 @@ use gtk::glib;
 use gtk::pango;
 use gtk::prelude::*;
 
+use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
 use crate::storage::{self, Notebook, HOME_PAGE};
@@ -116,7 +117,7 @@ fn build_window(app: &gtk::Application) {
         .build();
 
     // ---- Toolbar ----
-    // Left: Back, New page, Add link.   Right: Search, Save, Settings.
+    // Left: Back, New page, Add link, Page.   Right: Search, Save, Donate, Help, Settings.
     // It sits inside the window (not in the title bar), so it stays visible in full screen
     // and the desktop's own title bar shows the page name.
     let toolbar = gtk::Box::builder()
@@ -155,6 +156,21 @@ fn build_window(app: &gtk::Application) {
         .tooltip_text("Save now (Ctrl+S). Pages also save by themselves as you type.")
         .action_name("win.save")
         .build();
+    // Donate: a heart and the word, so it is easy to see.
+    let donate_content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    donate_content.append(&gtk::Image::from_icon_name("emblem-favorite-symbolic"));
+    donate_content.append(&gtk::Label::new(Some("Donate")));
+    let donate_button = gtk::Button::builder()
+        .child(&donate_content)
+        .tooltip_text(format!("Support My TXT: opens {DONATE_URL} in your web browser"))
+        .action_name("win.donate")
+        .build();
+    donate_button.add_css_class("mytxt-donate");
+    let help_button = gtk::Button::builder()
+        .label("Help")
+        .tooltip_text("Help for every feature (F1)")
+        .action_name("win.help")
+        .build();
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Search all pages (Ctrl+F)")
         .width_chars(24)
@@ -168,6 +184,8 @@ fn build_window(app: &gtk::Application) {
         spacer.upcast_ref(),
         search.upcast_ref(),
         save_button.upcast_ref(),
+        donate_button.upcast_ref(),
+        help_button.upcast_ref(),
         settings_button.upcast_ref(),
     ] {
         toolbar.append(w);
@@ -460,6 +478,14 @@ fn build_window(app: &gtk::Application) {
     {
         let ui = ui.clone();
         add_action("settings", &["<Control>comma"], Box::new(move || ui.show_settings()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("help", &["F1"], Box::new(move || ui.show_help()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("donate", &[], Box::new(move || ui.open_donate_page()));
     }
     {
         let ui = ui.clone();
@@ -1167,7 +1193,8 @@ impl Ui {
     /// Puts the current settings into effect: fonts and dark mode.
     fn apply_settings(&self) {
         let s = self.settings.borrow();
-        let mut css = String::new();
+        // The heart on the Donate button is red, so the button is easy to find.
+        let mut css = String::from("button.mytxt-donate image { color: #e01b24; }\n");
         if !s.interface_font.is_empty() {
             css.push_str(&settings::font_css("window", &font_parts(&s.interface_font)));
         }
@@ -1212,6 +1239,123 @@ impl Ui {
     }
 
     /// The Settings window.
+    /// Opens the Ko-fi page in the web browser.
+    fn open_donate_page(&self) {
+        match gio::AppInfo::launch_default_for_uri(DONATE_URL, None::<&gio::AppLaunchContext>) {
+            Ok(()) => self.set_status("Thank you! The donate page is opening in your web browser."),
+            Err(e) => self.set_status(&format!("Could not open a web browser ({e}). The donate page is {DONATE_URL}")),
+        }
+    }
+
+    /// Shows the help (HELP.md) in its own window.
+    fn show_help(self: &Rc<Self>) {
+        let win = gtk::Window::builder()
+            .title("My TXT Help")
+            .transient_for(&self.window)
+            .default_width(680)
+            .default_height(720)
+            .build();
+        let view = gtk::TextView::builder()
+            .editable(false)
+            .cursor_visible(false)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .left_margin(18)
+            .right_margin(18)
+            .top_margin(14)
+            .bottom_margin(14)
+            .build();
+        let buffer = view.buffer();
+        let title = gtk::TextTag::builder()
+            .name("title")
+            .weight(700)
+            .scale(1.6)
+            .pixels_below_lines(6)
+            .build();
+        let heading = gtk::TextTag::builder()
+            .name("heading")
+            .weight(700)
+            .scale(1.25)
+            .pixels_above_lines(8)
+            .pixels_below_lines(4)
+            .build();
+        let bullet = gtk::TextTag::builder()
+            .name("bullet")
+            .left_margin(36)
+            .indent(-16)
+            .build();
+        // Lines that start with spaces belong to the bullet above them (like the folder example).
+        let indented = gtk::TextTag::builder().name("indented").left_margin(52).build();
+        for tag in [&title, &heading, &bullet, &indented] {
+            buffer.tag_table().add(tag);
+        }
+        let mut end = buffer.end_iter();
+        for line in help::parse(help::HELP_TEXT) {
+            match line {
+                help::Line::Title(t) => buffer.insert_with_tags(&mut end, t, &[&title]),
+                help::Line::Heading(t) => buffer.insert_with_tags(&mut end, t, &[&heading]),
+                help::Line::Bullet(t) => buffer.insert_with_tags(&mut end, &format!("•  {t}"), &[&bullet]),
+                help::Line::Text(t) if t.starts_with(' ') => {
+                    buffer.insert_with_tags(&mut end, t.trim_start(), &[&indented])
+                }
+                help::Line::Text(t) => buffer.insert(&mut end, t),
+                help::Line::Blank => {}
+            }
+            buffer.insert(&mut end, "\n");
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&view)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+
+        let donate_content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        donate_content.append(&gtk::Image::from_icon_name("emblem-favorite-symbolic"));
+        donate_content.append(&gtk::Label::new(Some("Donate")));
+        let donate = gtk::Button::builder().child(&donate_content).tooltip_text(DONATE_URL).build();
+        donate.add_css_class("mytxt-donate");
+        {
+            let ui = self.clone();
+            donate.connect_clicked(move |_| ui.open_donate_page());
+        }
+        let close = gtk::Button::with_label("Close");
+        close.add_css_class("suggested-action");
+        {
+            let win = win.clone();
+            close.connect_clicked(move |_| win.close());
+        }
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_margin_top(8);
+        buttons.set_margin_bottom(8);
+        buttons.set_margin_start(8);
+        buttons.set_margin_end(8);
+        let spacer = gtk::Box::builder().hexpand(true).build();
+        buttons.append(&donate);
+        buttons.append(&spacer);
+        buttons.append(&close);
+
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        vbox.append(&scroll);
+        vbox.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        vbox.append(&buttons);
+        win.set_child(Some(&vbox));
+
+        // Escape closes the Help window.
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+    }
+
     fn show_settings(self: &Rc<Self>) {
         let win = gtk::Window::builder()
             .title("Settings")

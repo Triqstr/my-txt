@@ -44,6 +44,7 @@ assets = [
     ["data/icons/128/my-txt.png", "usr/share/icons/hicolor/128x128/apps/io.github.Triqstr.MyTXT.png", "644"],
     ["data/icons/256/my-txt.png", "usr/share/icons/hicolor/256x256/apps/io.github.Triqstr.MyTXT.png", "644"],
     ["README.md", "usr/share/doc/my-txt/README.md", "644"],
+    ["HELP.md", "usr/share/doc/my-txt/HELP.md", "644"],
     ["LICENSE-MIT", "usr/share/doc/my-txt/LICENSE-MIT", "644"],
     ["LICENSE-APACHE", "usr/share/doc/my-txt/LICENSE-APACHE", "644"],
 ]
