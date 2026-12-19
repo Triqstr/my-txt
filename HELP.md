@@ -26,6 +26,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
   ~/MyTXT/Recipes/Soups.txt
   ~/MyTXT/Recipes/Soups/Tomato.txt
 - Sub-pages can have their own sub-pages, as deep as you like.
+- Fold sub-pages away: in the page list, a page with sub-pages has an arrow (▾). Click the page to open it and hide its sub-pages (the arrow becomes ▸). Click it again to show them. Every top-level page is always listed.
 
 ## Open other .txt files
 

@@ -63,6 +63,8 @@ struct Ui {
     /// The Open file window while it is showing (GTK closes it if nothing holds on to it).
     #[allow(deprecated)]
     file_chooser: RefCell<Option<gtk::FileChooserNative>>,
+    /// Pages whose sub-pages are folded away in the page list.
+    collapsed: RefCell<std::collections::HashSet<String>>,
     /// True while `select_mark` counts: from a plain click until the next key press.
     mark_active: Cell<bool>,
     /// True once dark mode has been set (on or off) by My TXT.
@@ -318,6 +320,7 @@ fn build_window(app: &gtk::Application) {
         select_mark,
         mark_active: Cell::new(false),
         file_chooser: RefCell::new(None),
+        collapsed: RefCell::new(std::collections::HashSet::new()),
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
@@ -505,6 +508,35 @@ fn build_window(app: &gtk::Application) {
             }
         });
         list.add_controller(right_click);
+    }
+
+    // Clicking a page that has sub-pages folds them away, or shows them again.
+    {
+        let ui = ui.clone();
+        list.connect_row_activated(move |_, row| {
+            if !ui.search.text().trim().is_empty() {
+                return; // search results are a flat list
+            }
+            let id = row.widget_name().to_string();
+            let has_children = ui
+                .state
+                .borrow()
+                .notebook
+                .pages()
+                .map(|p| p.iter().any(|c| storage::is_within(c, &id) && *c != id))
+                .unwrap_or(false);
+            if !has_children {
+                return;
+            }
+            {
+                let mut c = ui.collapsed.borrow_mut();
+                if !c.remove(&id) {
+                    c.insert(id);
+                }
+            }
+            let ui = ui.clone();
+            glib::idle_add_local_once(move || ui.reload_list());
+        });
     }
 
     // Picking a page in the list opens it.
@@ -751,9 +783,20 @@ impl Ui {
                     return;
                 }
             };
-            for id in &pages {
+            let collapsed = self.collapsed.borrow().clone();
+            for (i, id) in pages.iter().enumerate() {
+                // Hide sub-pages of a folded page (top-level pages are always listed).
+                if collapsed.iter().any(|c| storage::is_within(id, c) && id != c) {
+                    continue;
+                }
+                let has_children = pages.get(i + 1).is_some_and(|next| storage::is_within(next, id) && next != id);
+                let arrow = match (has_children, collapsed.contains(id)) {
+                    (false, _) => "   ",
+                    (true, false) => "▾ ",
+                    (true, true) => "▸ ",
+                };
                 let label = gtk::Label::builder()
-                    .label(storage::page_title(id))
+                    .label(format!("{arrow}{}", storage::page_title(id)))
                     .xalign(0.0)
                     .ellipsize(pango::EllipsizeMode::End)
                     .margin_start(16 * storage::depth(id) as i32)
