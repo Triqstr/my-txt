@@ -27,6 +27,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
   ~/MyTXT/Recipes/Soups/Tomato.txt
 - Sub-pages can have their own sub-pages, as deep as you like.
 - Fold sub-pages away: in the page list, a page with sub-pages has an arrow (▾). Click the page to open it and hide its sub-pages (the arrow becomes ▸). Click it again to show them. Every top-level page is always listed.
+- Links always work, even when the page they open is folded away. Clicking a link shows just that page's set of pages in the list: the pages above it and its own sub-pages are unfolded, and the other pages' sub-pages are folded. Every top-level page is still listed.
 
 ## Open other .txt files
 

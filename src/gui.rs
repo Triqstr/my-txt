@@ -907,6 +907,34 @@ impl Ui {
         }
         self.update_title();
         self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        // Unfold the pages above this one, so it shows (and stays picked) in the list.
+        {
+            let mut collapsed = self.collapsed.borrow_mut();
+            let mut up = storage::parent_id(id);
+            while let Some(p) = up {
+                collapsed.remove(p);
+                up = storage::parent_id(p);
+            }
+        }
+        self.reload_list();
+    }
+
+    /// After following a link: show only that page's branch in the list.
+    /// Every top-level page stays listed; other pages' sub-pages are folded away.
+    fn focus_branch(&self, id: &str) {
+        let pages = self.state.borrow().notebook.pages().unwrap_or_default();
+        {
+            let mut collapsed = self.collapsed.borrow_mut();
+            collapsed.clear();
+            for (i, p) in pages.iter().enumerate() {
+                let has_children = pages.get(i + 1).is_some_and(|n| storage::is_within(n, p) && n != p);
+                // Keep open: the page's parents, the page itself, and its own sub-pages.
+                let keep = storage::is_within(id, p) || storage::is_within(p, id);
+                if has_children && !keep {
+                    collapsed.insert(p.clone());
+                }
+            }
+        }
         self.reload_list();
     }
 
@@ -1327,6 +1355,9 @@ impl Ui {
             }
         }
         self.open_page(&id, true);
+        if self.state.borrow().current.as_deref() == Some(id.as_str()) {
+            self.focus_branch(&id);
+        }
         if !exists {
             self.set_status(&format!("Created new sub-page \"{id}\""));
         }
