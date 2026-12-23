@@ -1,5 +1,10 @@
 # My TXT
 
+> **Alpha:** The main features work, but so far only the author has used it, so expect bugs and changes.
+> Back up your notes folder (`~/MyTXT`) regularly, and before each update.
+> Don't edit a page in My TXT and another program at the same time: My TXT's next
+> save replaces the other program's changes without warning.
+
 A plain-text notes editor for Sparky Linux. Every page is a `.txt` file in
 your notes folder (`~/MyTXT`), so your notes stay readable in any editor.
 
@@ -69,12 +74,47 @@ opens as that page.
 - With no starting click, **Ctrl**+double-click selects from the left margin
   to the click, and **Alt**+double-click from the click to the right margin.
 
-## Status
+## Project status
 
 Version 0.5: sub-pages, links, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file, and
 Ctrl/Alt click selecting.
+
+My TXT is **alpha**. I have used it every day for my own notes since I made it
+in December 2026, but nobody else has tried it yet. A version number starting
+with 0 means the app is not finished: features and settings may still change
+from one version to the next.
+
+### Goals before 1.0
+
+- Warn before saving over a file that another program has changed.
+- Keep accented letters in older (Latin-1) files inside `~/MyTXT`. For now, editing
+  such a page there replaces letters like é with �. The **Open** button handles
+  these files correctly when they are kept outside `~/MyTXT`.
+- Confirm that Check for updates installs a real new release from start to finish.
+- Have other people use it, and fix the serious bugs they find.
+
+### Back up your notes
+
+My TXT does not make backups for you. Close it, then copy your notes folder:
+
+    cp -a ~/MyTXT ~/MyTXT-backup-$(date +%F-%H%M)
+
+This makes a dated copy in your home folder. Keep a copy on another disk too.
+Files you opened from other folders are not in `~/MyTXT`, so back those up separately.
+To get a page back, close My TXT and copy its `.txt` file from the backup into `~/MyTXT`.
+
+### Report a bug
+
+Open an issue at https://github.com/Triqstr/my-txt/issues. Say which version you
+have (`dpkg -s my-txt` shows it), what you did, and what happened. Don't include private notes.
+
+## How this was made
+
+I am not a programmer by background. The code was written with the help of an
+AI assistant (Claude, by Anthropic). I direct the design and test the app.
+Bug reports and code reviews are welcome.
 
 ## Install
 
@@ -206,7 +246,7 @@ To try it without touching your real notes, point it at a scratch folder:
 ## Keys
 
 - F1: Help
-- Ctrl+S: save now (pages also save by themselves 1.5 seconds after you stop typing)
+- Ctrl+S: save now (pages also save by themselves about every 1.5 seconds while you type)
 - Ctrl+L: add a link to a sub-page at the cursor
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
