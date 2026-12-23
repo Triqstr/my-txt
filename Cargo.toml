@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"

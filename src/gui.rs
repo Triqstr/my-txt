@@ -14,13 +14,14 @@ use gtk::prelude::*;
 use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
-use crate::storage::{self, Notebook, HOME_PAGE};
-use crate::textfile::{self, Encoding};
+use crate::storage::{self, LoadedPage, Notebook, HOME_PAGE};
+use crate::textfile::{self, Encoding, SaveOutcome};
 use crate::updater::{self, CheckResult};
 
 const APP_ID: &str = "io.github.Triqstr.MyTXT";
 
-/// How long after the last key press the page is saved by itself.
+/// How long after a change the page is saved by itself. The clock starts at the first
+/// change that isn't saved yet, so while you keep typing it saves again and again.
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
 
 /// How many pages the Back button remembers.
@@ -32,8 +33,11 @@ struct State {
     /// The page in the editor (its id, such as `Recipes/Soups`), or for a file from
     /// outside the notes folder, its full path (such as `/home/john/list.txt`).
     current: Option<String>,
-    /// How the open file is stored on disk (outside files only; pages are always UTF-8).
+    /// How the open page or file is stored on disk, so it is saved back the same way.
     encoding: Encoding,
+    /// What the open file held when we last read or saved it (`None`: no file yet).
+    /// If the file holds something else, another program has changed it.
+    on_disk: Option<Vec<u8>>,
     /// True when the editor has changes that are not saved yet.
     dirty: bool,
     /// True while we fill the editor from a file, so that doesn't count as a change.
@@ -54,6 +58,8 @@ struct Ui {
     spell_tag: gtk::TextTag,
     /// The loaded dictionary, when spell check is on and one is installed.
     speller: RefCell<Option<Speller>>,
+    /// True while the "changed by another program" question is showing.
+    conflict_open: Cell<bool>,
     /// True while a spelling re-check is waiting to happen.
     spell_pending: std::cell::Cell<bool>,
     /// The misspelled word that was right-clicked: (start, end, word).
@@ -315,6 +321,7 @@ fn build_window(app: &gtk::Application) {
         link_tag,
         spell_tag,
         speller: RefCell::new(None),
+        conflict_open: Cell::new(false),
         spell_pending: std::cell::Cell::new(false),
         spell_target: RefCell::new(None),
         select_mark,
@@ -329,6 +336,7 @@ fn build_window(app: &gtk::Application) {
             notebook,
             current: None,
             encoding: Encoding::Utf8,
+            on_disk: None,
             dirty: false,
             loading: false,
             autosave_pending: false,
@@ -690,6 +698,16 @@ fn build_window(app: &gtk::Application) {
     }
     link_entry.connect_activate(move |_| add_link());
 
+    // Coming back from another program: show the page as that program left it.
+    {
+        let ui = ui.clone();
+        window.connect_is_active_notify(move |w| {
+            if w.is_active() {
+                ui.reload_if_changed();
+            }
+        });
+    }
+
     // Never lose typing: save when the window closes.
     {
         let ui = ui.clone();
@@ -854,7 +872,7 @@ impl Ui {
 
     /// Saves the current page (if changed) and shows page `id` in the editor.
     /// `remember` puts the old page on the Back list.
-    fn open_page(&self, id: &str, remember: bool) {
+    fn open_page(self: &Rc<Self>, id: &str, remember: bool) {
         if self.state.borrow().current.as_deref() == Some(id) {
             return;
         }
@@ -862,13 +880,8 @@ impl Ui {
             return; // Don't leave a page whose changes couldn't be saved.
         }
         let external = textfile::is_external(id);
-        let read = if external {
-            textfile::read(std::path::Path::new(id))
-        } else {
-            self.state.borrow().notebook.read(id).map(|t| (t, Encoding::Utf8))
-        };
-        let (text, encoding) = match read {
-            Ok(t) => t,
+        let LoadedPage { text, encoding, bytes } = match self.load(id) {
+            Ok(p) => p,
             Err(e) => {
                 self.set_status(&format!("Can't open \"{id}\": {e}"));
                 return;
@@ -887,6 +900,7 @@ impl Ui {
             st.loading = true;
             st.current = Some(id.to_string());
             st.encoding = encoding;
+            st.on_disk = bytes;
             st.dirty = false;
         }
         self.buffer.set_text(&text);
@@ -1038,7 +1052,7 @@ impl Ui {
         );
     }
 
-    fn rename_current(&self, new_name: &str) {
+    fn rename_current(self: &Rc<Self>, new_name: &str) {
         let Some(id) = self.state.borrow().current.clone() else { return };
         if !self.save() {
             return;
@@ -1090,10 +1104,12 @@ impl Ui {
         self.ask("Delete page", &message, None, "Delete", true, move |_| ui.delete_current());
     }
 
-    fn delete_current(&self) {
+    fn delete_current(self: &Rc<Self>) {
         let Some(id) = self.state.borrow().current.clone() else { return };
         // Save first, so the trash has the latest text.
-        self.save();
+        if !self.save() {
+            return;
+        }
         let result = self.state.borrow().notebook.delete(&id);
         if let Err(e) = result {
             self.set_status(&format!("Could not delete \"{id}\": {e}"));
@@ -1131,7 +1147,10 @@ impl Ui {
         self.set_status(&format!("Deleted \"{}\" (moved to .trash)", storage::page_title(&id)));
     }
 
-    fn go_back(&self) {
+    fn go_back(self: &Rc<Self>) {
+        if !self.save() {
+            return; // Stay here, and keep the Back list as it is.
+        }
         let prev = self.state.borrow_mut().history.pop();
         if let Some(prev) = prev {
             self.open_page(&prev, false);
@@ -1139,8 +1158,33 @@ impl Ui {
         }
     }
 
-    /// Saves the current page if it has changes. Returns false if saving failed.
-    fn save(&self) -> bool {
+    /// Reads a page, or a file from outside the notes folder.
+    fn load(&self, id: &str) -> std::io::Result<LoadedPage> {
+        if textfile::is_external(id) {
+            let bytes = std::fs::read(id)?;
+            let (text, encoding) = textfile::decode(&bytes)?;
+            Ok(LoadedPage { text, encoding, bytes: Some(bytes) })
+        } else {
+            self.state.borrow().notebook.load(id)
+        }
+    }
+
+    /// What the file of a page (or outside file) holds right now.
+    fn bytes_on_disk(&self, id: &str) -> std::io::Result<Option<Vec<u8>>> {
+        if textfile::is_external(id) {
+            textfile::read_if_exists(std::path::Path::new(id))
+        } else {
+            textfile::read_if_exists(&self.state.borrow().notebook.page_path(id))
+        }
+    }
+
+    fn editor_text(&self) -> String {
+        self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false).to_string()
+    }
+
+    /// Saves the current page if it has changes. Returns false if it was not saved:
+    /// saving failed, or another program changed the file and the user must choose.
+    fn save(self: &Rc<Self>) -> bool {
         let (id, dirty) = {
             let st = self.state.borrow();
             (st.current.clone(), st.dirty)
@@ -1149,26 +1193,212 @@ impl Ui {
         if !dirty {
             return true;
         }
-        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
-        let result = if textfile::is_external(&id) {
-            let encoding = self.state.borrow().encoding;
-            textfile::write(std::path::Path::new(&id), &text, encoding).map(|used| {
-                self.state.borrow_mut().encoding = used;
-            })
-        } else {
-            self.state.borrow().notebook.write(&id, &text)
+        let text = self.editor_text();
+        let result = {
+            let st = self.state.borrow();
+            let known = st.on_disk.as_deref();
+            if textfile::is_external(&id) {
+                textfile::save_checked(std::path::Path::new(&id), &text, st.encoding, known)
+            } else {
+                st.notebook.save(&id, &text, st.encoding, known)
+            }
         };
         match result {
-            Ok(()) => {
-                self.state.borrow_mut().dirty = false;
+            Ok(SaveOutcome::Saved { bytes, encoding }) => {
+                {
+                    let mut st = self.state.borrow_mut();
+                    st.on_disk = Some(bytes);
+                    st.encoding = encoding;
+                    st.dirty = false;
+                }
                 self.update_title();
                 self.set_status(&format!("Saved \"{id}\""));
                 true
+            }
+            Ok(SaveOutcome::ChangedOnDisk) => {
+                self.set_status(&format!("Not saved: another program changed \"{id}\""));
+                self.ask_which_version(&id);
+                false
             }
             Err(e) => {
                 self.set_status(&format!("Could not save \"{id}\": {e}"));
                 false
             }
+        }
+    }
+
+    /// If another program changed the open file and there is nothing unsaved here,
+    /// shows the new text.
+    fn reload_if_changed(&self) {
+        let id = {
+            let st = self.state.borrow();
+            match &st.current {
+                Some(id) if !st.dirty => id.clone(),
+                _ => return, // With unsaved typing, saving asks what to do instead.
+            }
+        };
+        match self.bytes_on_disk(&id) {
+            Ok(Some(now)) if self.state.borrow().on_disk.as_ref() != Some(&now) => {}
+            _ => return, // the same as before, or gone (then typing here makes it again)
+        }
+        if self.show_disk_version(&id) {
+            self.set_status(&format!("Another program changed \"{id}\"; showing the new text"));
+        }
+    }
+
+    /// Puts what is on disk in the editor, with the cursor where it was.
+    fn show_disk_version(&self, id: &str) -> bool {
+        let page = match self.load(id) {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status(&format!("Another program changed \"{id}\", but it can't be opened: {e}"));
+                return false;
+            }
+        };
+        let cursor = self.buffer.cursor_position();
+        {
+            let mut st = self.state.borrow_mut();
+            st.loading = true;
+            st.encoding = page.encoding;
+            st.on_disk = page.bytes;
+            st.dirty = false;
+        }
+        self.buffer.set_text(&page.text);
+        self.buffer.place_cursor(&self.buffer.iter_at_offset(cursor.min(self.buffer.char_count())));
+        self.mark_active.set(false);
+        self.state.borrow_mut().loading = false;
+        self.update_title();
+        let view = self.text_view.clone();
+        let mark = self.buffer.get_insert();
+        glib::idle_add_local_once(move || view.scroll_to_mark(&mark, 0.1, false, 0.0, 0.0));
+        true
+    }
+
+    /// The page has unsaved typing and another program changed its file: asks which
+    /// text to keep. The other one goes to .trash, so neither is ever lost.
+    fn ask_which_version(self: &Rc<Self>, id: &str) {
+        if self.conflict_open.replace(true) {
+            return; // already asking
+        }
+        let name = if textfile::is_external(id) {
+            textfile::display_name(std::path::Path::new(id))
+        } else {
+            id.replace('/', " › ")
+        };
+        let win = gtk::Window::builder()
+            .title("Changed by another program")
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let message = format!(
+            "Another program changed \"{name}\" while you were typing in it here.\n\n\
+             Keep my text: the page as you see it here.\n\
+             Use the other text: the file as the other program left it. My TXT saves \
+             while you type, so it can include the first part of what you typed.\n\n\
+             The text you don't keep is put in the .trash folder inside your notes \
+             folder, so you can still get it back. Until you choose, your newest \
+             typing is not saved."
+        );
+        col.append(&gtk::Label::builder().label(message).xalign(0.0).wrap(true).max_width_chars(50).build());
+        let later = gtk::Button::with_label("Not now");
+        let theirs = gtk::Button::with_label("Use the other text");
+        let mine = gtk::Button::with_label("Keep my text");
+        mine.add_css_class("suggested-action");
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&later);
+        buttons.append(&theirs);
+        buttons.append(&mine);
+        col.append(&buttons);
+        win.set_child(Some(&col));
+        {
+            let ui = self.clone();
+            win.connect_close_request(move |_| {
+                ui.conflict_open.set(false);
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let win = win.clone();
+            later.connect_clicked(move |_| win.close());
+        }
+        for (button, keep_mine) in [(&mine, true), (&theirs, false)] {
+            let (ui, win, id) = (self.clone(), win.clone(), id.to_string());
+            button.connect_clicked(move |_| {
+                win.close();
+                ui.keep_version(&id, keep_mine);
+            });
+        }
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+        // You may still be typing when this appears, so a stray Space or Enter means "Not now".
+        later.grab_focus();
+    }
+
+    /// Carries out the answer to `ask_which_version`.
+    fn keep_version(self: &Rc<Self>, id: &str, keep_mine: bool) {
+        if self.state.borrow().current.as_deref() != Some(id) {
+            return;
+        }
+        // Look again: the file may have changed once more while the question was showing.
+        let theirs = match self.bytes_on_disk(id) {
+            Ok(b) => b,
+            Err(e) => {
+                self.set_status(&format!("Can't read \"{id}\": {e}"));
+                return;
+            }
+        };
+        let Some(theirs) = theirs else {
+            self.save(); // deleted meanwhile, so only the text here is left
+            return;
+        };
+        let not_kept = if keep_mine {
+            theirs.clone()
+        } else {
+            if let Err(e) = textfile::decode(&theirs) {
+                self.set_status(&format!("The other text can't be opened: {e}"));
+                return;
+            }
+            textfile::encode(&self.editor_text(), self.state.borrow().encoding).0
+        };
+        let copy = self.state.borrow().notebook.keep_copy(id, &not_kept);
+        let copy = match copy {
+            Ok(c) => c,
+            Err(e) => {
+                self.set_status(&format!("Nothing was changed, because a copy could not be made in .trash: {e}"));
+                return;
+            }
+        };
+        let done = if keep_mine {
+            self.state.borrow_mut().on_disk = Some(theirs);
+            self.save()
+        } else {
+            self.show_disk_version(id)
+        };
+        if done {
+            self.reload_list();
+            self.set_status(&format!("Done. The text you didn't keep is in {}", copy.display()));
         }
     }
 
@@ -1319,7 +1549,7 @@ impl Ui {
     }
 
     /// Opens the page a link points to, creating it as a sub-page if it doesn't exist yet.
-    fn follow_link(&self, name: &str) {
+    fn follow_link(self: &Rc<Self>, name: &str) {
         let Some(from) = self.state.borrow().current.clone() else { return };
         // Save first, so the link itself is on disk before we leave the page.
         if !self.save() {
@@ -1364,7 +1594,7 @@ impl Ui {
     }
 
     /// The "Add link" button: links to an existing page with that name, or makes a new sub-page.
-    fn add_link(&self, wanted: &str) -> std::io::Result<String> {
+    fn add_link(self: &Rc<Self>, wanted: &str) -> std::io::Result<String> {
         let name = storage::valid_page_name(wanted)?;
         let Some(current) = self.state.borrow().current.clone() else {
             return Err(std::io::Error::other("Open a page first"));
@@ -1390,7 +1620,7 @@ impl Ui {
 
     /// Opens a file from anywhere on the computer. A .txt file inside the notes
     /// folder opens as that page, so it keeps its links and sub-pages.
-    fn open_file(&self, path: &std::path::Path) {
+    fn open_file(self: &Rc<Self>, path: &std::path::Path) {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if path.is_dir() {
             self.set_status(&format!("{} is a folder, not a file", path.display()));

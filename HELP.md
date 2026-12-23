@@ -38,7 +38,7 @@ You can open and edit any text file on your computer, not just the pages in ~/My
 - From a terminal: my-txt path/to/file.txt
 - The file is edited where it is, and it saves by itself like a page. The title bar shows its name and folder.
 - A .txt file inside your notes folder opens as that page.
-- Files written by older Windows programs (Latin-1 text, or with a byte order mark) open correctly and are saved back the same way.
+- Files written by older programs (Latin-1 text, or with a byte order mark) open correctly and are saved back the same way, so letters like é are kept. This works for pages in your notes folder too. If you type something Latin-1 has no letter for, such as an emoji, the file is saved as UTF-8 instead.
 - A file you don't have permission to change opens read-only. Pictures and other files that are not plain text are not opened.
 - In an opened file, a [[Name]] link opens Name.txt from the same folder, or else your page called Name. Add link, Rename page and Delete page work on pages in your notes folder only.
 - Back (Alt+Left) returns to the page or file you had open before.
@@ -63,9 +63,22 @@ Besides dragging with the mouse and Shift+click, you can select text with two cl
 
 ## Saving
 
-- Pages save by themselves 1.5 seconds after you stop typing.
+- Pages save by themselves about 1.5 seconds after you start typing, and again about every 1.5 seconds while you keep typing.
 - They also save when you open another page or close the window.
 - Save button (Ctrl+S) saves right away.
+
+## If another program changes the same page
+
+You can have a page (or an opened file) in My TXT and change it in another program too. My TXT checks the file before every save and never replaces the other program's text without asking.
+
+- Nothing unsaved in My TXT: when you come back to the My TXT window, it shows the new text by itself and says so in the message line.
+- Unsaved typing in My TXT: a question appears, and your newest typing is not saved until you choose.
+  - Keep my text: saves what you typed in My TXT.
+  - Use the other text: shows the file as the other program left it. My TXT saves while you type, so if some of your typing was saved before the other program made its change, that part is in the other text too.
+  - Not now (or Escape): goes back to the page without saving. You are asked again the next time it tries to save.
+- The text you don't keep is put in ~/MyTXT/.trash, in a folder named by date and time, so you can still get it back. This is also where it goes for files outside your notes folder.
+- If the question appears when you close the window or open another page, choose first, then close or open again.
+- If the file was deleted by another program, typing in the page makes it again.
 
 ## Search
 
@@ -111,7 +124,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 ## Where your files are
 
 - Notes: ~/MyTXT (each page is a .txt file).
-- Deleted pages: ~/MyTXT/.trash
+- Deleted pages, and texts you chose not to keep: ~/MyTXT/.trash
 - Settings: ~/.config/my-txt/settings.conf
 - Your dictionary words: ~/.config/my-txt/words.txt
 - Uninstalling My TXT (sudo apt remove my-txt) keeps your notes and settings.

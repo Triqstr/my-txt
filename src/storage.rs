@@ -19,6 +19,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::textfile::{self, Encoding, SaveOutcome};
+
 /// The page created the first time My TXT opens an empty notes folder.
 pub const HOME_PAGE: &str = "Home";
 
@@ -30,6 +32,16 @@ Links look like this: [[Example]]. Click one to open it.\n";
 /// The notes folder and the pages in it.
 pub struct Notebook {
     root: PathBuf,
+}
+
+/// A page as it was read from disk.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoadedPage {
+    pub text: String,
+    /// How the text is stored in the file.
+    pub encoding: Encoding,
+    /// Exactly what the file held, or `None` if the page has no file yet.
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// A `[[link]]` found in a page's text. Positions count characters, not bytes.
@@ -175,24 +187,46 @@ impl Notebook {
 
     /// Reads a page. A page that only has a sub-page folder (no file yet) reads as empty.
     pub fn read(&self, id: &str) -> io::Result<String> {
-        match fs::read(self.page_path(id)) {
-            // Accept files written by other editors even if they are not valid UTF-8.
-            Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && self.children_dir(id).is_dir() => {
-                Ok(String::new())
+        self.load(id).map(|page| page.text)
+    }
+
+    /// Reads a page together with how it is stored, so it can be saved back the same way.
+    /// Fails for a file that is not plain text.
+    pub fn load(&self, id: &str) -> io::Result<LoadedPage> {
+        match textfile::read_if_exists(&self.page_path(id))? {
+            Some(bytes) => {
+                let (text, encoding) = textfile::decode(&bytes)?;
+                Ok(LoadedPage { text, encoding, bytes: Some(bytes) })
             }
-            Err(e) => Err(e),
+            None if self.children_dir(id).is_dir() => Ok(LoadedPage::default()),
+            None => Err(io::Error::new(io::ErrorKind::NotFound, "there is no such page")),
         }
     }
 
-    /// Saves a page. Writes to a temporary file first, so a crash never leaves half a page.
+    /// Saves a new page (or replaces one) as UTF-8.
     pub fn write(&self, id: &str, text: &str) -> io::Result<()> {
-        let path = self.page_path(id);
-        let dir = path.parent().unwrap_or(&self.root).to_path_buf();
-        fs::create_dir_all(&dir)?;
-        let tmp = dir.join(format!(".{}.txt.tmp", page_title(id)));
-        fs::write(&tmp, text)?;
-        fs::rename(&tmp, &path)
+        self.write_as(id, text, Encoding::Utf8)
+    }
+
+    /// Saves a page in the given encoding. Writes to a temporary file first, so a crash
+    /// never leaves half a page.
+    fn write_as(&self, id: &str, text: &str, encoding: Encoding) -> io::Result<()> {
+        self.make_folder_for(id)?;
+        textfile::write(&self.page_path(id), text, encoding).map(|_| ())
+    }
+
+    /// Saves an open page, unless another program has changed its file since `known`
+    /// was read or saved (see [`textfile::save_checked`]).
+    pub fn save(&self, id: &str, text: &str, encoding: Encoding, known: Option<&[u8]>) -> io::Result<SaveOutcome> {
+        self.make_folder_for(id)?;
+        textfile::save_checked(&self.page_path(id), text, encoding, known)
+    }
+
+    fn make_folder_for(&self, id: &str) -> io::Result<()> {
+        match self.page_path(id).parent() {
+            Some(dir) => fs::create_dir_all(dir),
+            None => Ok(()),
+        }
     }
 
     /// Creates a new, empty page under `parent` (or at the top if `None`) and returns its id.
@@ -310,6 +344,40 @@ impl Notebook {
         Ok(self.pages()?.into_iter().filter(|p| is_within(p, id)).collect())
     }
 
+    /// A folder name in `.trash` that isn't used yet, named by date and time,
+    /// such as "2026-12-18 15.47.12 UTC". The folder is not made here.
+    fn new_trash_folder(&self) -> PathBuf {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let trash = self.root.join(TRASH_DIR);
+        let stamp = utc_stamp(secs);
+        let mut dest = trash.join(&stamp);
+        let mut n = 2;
+        while dest.exists() {
+            dest = trash.join(format!("{stamp} ({n})"));
+            n += 1;
+        }
+        dest
+    }
+
+    /// Puts a copy of one version of a page (or of an outside file) in `.trash`, before
+    /// the other version replaces it. Returns the file it was put in.
+    pub fn keep_copy(&self, id: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        let name = if textfile::is_external(id) {
+            PathBuf::from(Path::new(id).file_name().unwrap_or_default())
+        } else {
+            PathBuf::from(format!("{id}.txt"))
+        };
+        let file = self.new_trash_folder().join(name);
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&file, bytes)?;
+        Ok(file)
+    }
+
     /// Deletes a page and all its sub-pages by moving them into the `.trash`
     /// folder inside the notes folder, so they can be got back by hand.
     /// Returns the folder they were moved to.
@@ -319,19 +387,7 @@ impl Notebook {
         if !file.is_file() && !folder.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotFound, format!("There is no page \"{id}\"")));
         }
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        // One folder per delete, named by date and time, such as "2026-12-18 15.47.12 UTC".
-        let trash = self.root.join(TRASH_DIR);
-        let stamp = utc_stamp(secs);
-        let mut dest = trash.join(&stamp);
-        let mut n = 2;
-        while dest.exists() {
-            dest = trash.join(format!("{stamp} ({n})"));
-            n += 1;
-        }
+        let dest = self.new_trash_folder();
         // Keep the page's place in the tree, so it is clear where it came from.
         let dest_parent = match parent_id(id) {
             Some(p) => dest.join(p),
@@ -376,13 +432,18 @@ impl Notebook {
         // Find the links to this page before anything moves.
         let mut fixes = Vec::new();
         for page in self.pages()? {
-            let text = self.read(&page)?;
+            let LoadedPage { text, encoding, .. } = match self.load(&page) {
+                Ok(p) => p,
+                // Not a text file, so it has no links. Leave it alone.
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
+                Err(e) => return Err(e),
+            };
             let to_fix: Vec<Link> = find_links(&text)
                 .into_iter()
                 .filter(|l| matches!(self.resolve_link(&page, &l.name), Ok((target, true)) if target == id))
                 .collect();
             if !to_fix.is_empty() {
-                fixes.push((page, replace_links(&text, &to_fix, &name), to_fix.len()));
+                fixes.push((page, replace_links(&text, &to_fix, &name), encoding, to_fix.len()));
             }
         }
 
@@ -409,8 +470,8 @@ impl Notebook {
 
         // Rewrite the pages that linked to it (they may have moved too).
         let mut changed = 0;
-        for (page, text, count) in fixes {
-            self.write(&moved_id(&page, id, &new_id), &text)?;
+        for (page, text, encoding, count) in fixes {
+            self.write_as(&moved_id(&page, id, &new_id), &text, encoding)?;
             changed += count;
         }
         Ok((new_id, changed))
@@ -570,11 +631,63 @@ mod tests {
         assert_eq!(valid_page_name("Trip to Paris 2027").unwrap(), "Trip to Paris 2027");
     }
 
+    // ---- Never lose text ----
+
     #[test]
-    fn files_from_other_editors_with_bad_utf8_still_open() {
+    fn latin1_page_keeps_its_accents_when_edited() {
         let (_dir, nb) = notebook();
-        fs::write(nb.root().join("Old.txt"), b"caf\xe9").unwrap();
-        assert_eq!(nb.read("Old").unwrap(), "caf\u{fffd}");
+        let file = nb.root().join("Old.txt");
+        fs::write(&file, b"caf\xe9").unwrap();
+        let page = nb.load("Old").unwrap();
+        assert_eq!(page.text, "caf\u{e9}");
+        nb.save("Old", "caf\u{e9} cr\u{e8}me", page.encoding, page.bytes.as_deref()).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"caf\xe9 cr\xe8me");
+        // A letter Latin-1 doesn't have turns the page into UTF-8, with every accent kept.
+        let page = nb.load("Old").unwrap();
+        nb.save("Old", "caf\u{e9} \u{1f642}", page.encoding, page.bytes.as_deref()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "caf\u{e9} \u{1f642}");
+    }
+
+    #[test]
+    fn renaming_a_page_keeps_accents_in_latin1_pages_that_link_to_it() {
+        let (_dir, nb) = notebook();
+        nb.create(None, "Menu").unwrap();
+        fs::write(nb.root().join("Old.txt"), b"caf\xe9 [[Menu]]").unwrap();
+        assert_eq!(nb.rename("Menu", "Carte").unwrap(), ("Carte".into(), 1));
+        assert_eq!(fs::read(nb.root().join("Old.txt")).unwrap(), b"caf\xe9 [[Carte]]");
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_not_opened_and_does_not_block_a_rename() {
+        let (_dir, nb) = notebook();
+        fs::write(nb.root().join("Odd.txt"), b"H\0i\0").unwrap();
+        assert_eq!(nb.load("Odd").unwrap_err().kind(), io::ErrorKind::InvalidData);
+        nb.rename("Home", "Start").unwrap();
+        assert_eq!(fs::read(nb.root().join("Odd.txt")).unwrap(), b"H\0i\0");
+    }
+
+    #[test]
+    fn page_changed_by_another_program_is_not_overwritten() {
+        let (_dir, nb) = notebook();
+        nb.write("Notes", "start").unwrap();
+        let page = nb.load("Notes").unwrap();
+        fs::write(nb.root().join("Notes.txt"), "start + theirs").unwrap();
+        let out = nb.save("Notes", "start + mine", page.encoding, page.bytes.as_deref()).unwrap();
+        assert_eq!(out, SaveOutcome::ChangedOnDisk);
+        assert_eq!(nb.read("Notes").unwrap(), "start + theirs");
+    }
+
+    #[test]
+    fn the_version_not_kept_goes_to_the_trash() {
+        let (_dir, nb) = notebook();
+        let a = nb.keep_copy("Recipes/Soups", b"caf\xe9").unwrap();
+        let b = nb.keep_copy("Recipes/Soups", b"second").unwrap();
+        let c = nb.keep_copy("/home/someone/list.txt", b"outside").unwrap();
+        assert!(a.starts_with(nb.root().join(TRASH_DIR)) && a.ends_with("Recipes/Soups.txt"));
+        assert_ne!(a, b);
+        assert_eq!(fs::read(&a).unwrap(), b"caf\xe9");
+        assert!(c.starts_with(nb.root().join(TRASH_DIR)) && c.ends_with("list.txt"));
+        assert_eq!(nb.pages().unwrap(), vec!["Home"]); // copies are not pages
     }
 
     // ---- Step 2: sub-pages ----

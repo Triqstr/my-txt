@@ -2,8 +2,6 @@
 
 > **Alpha:** The main features work, but so far only the author has used it, so expect bugs and changes.
 > Back up your notes folder (`~/MyTXT`) regularly, and before each update.
-> Don't edit a page in My TXT and another program at the same time: My TXT's next
-> save replaces the other program's changes without warning.
 
 A plain-text notes editor for Sparky Linux. Every page is a `.txt` file in
 your notes folder (`~/MyTXT`), so your notes stay readable in any editor.
@@ -66,6 +64,17 @@ and choose **Open With → My TXT**, or run `my-txt path/to/file.txt`.
 The file is edited and saved where it is. A file inside your notes folder
 opens as that page.
 
+Older Latin-1 files are saved back the same way, inside or outside `~/MyTXT`,
+so letters like é are kept.
+
+## If another program changes the same page
+
+My TXT checks the file before every save. If another program changed it:
+
+- With nothing unsaved in My TXT, it shows the new text when you come back to its window.
+- With unsaved typing, it asks whether to **Keep my text** or **Use the other text**.
+  The one you don't keep is put in `~/MyTXT/.trash`, so neither is lost.
+
 ## Selecting text with Ctrl and Alt
 
 - Click where the text starts, then hold **Ctrl** and click (or double-click)
@@ -88,10 +97,6 @@ from one version to the next.
 
 ### Goals before 1.0
 
-- Warn before saving over a file that another program has changed.
-- Keep accented letters in older (Latin-1) files inside `~/MyTXT`. For now, editing
-  such a page there replaces letters like é with �. The **Open** button handles
-  these files correctly when they are kept outside `~/MyTXT`.
 - Confirm that Check for updates installs a real new release from start to finish.
 - Have other people use it, and fix the serious bugs they find.
 

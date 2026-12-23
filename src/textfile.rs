@@ -68,7 +68,8 @@ pub fn encode(text: &str, encoding: Encoding) -> (Vec<u8>, Encoding) {
     }
 }
 
-/// Reads a text file from anywhere on the computer.
+/// Reads a text file (the program itself reads the bytes first, to remember them).
+#[cfg(test)]
 pub fn read(path: &Path) -> io::Result<(String, Encoding)> {
     decode(&fs::read(path)?)
 }
@@ -90,24 +91,70 @@ pub fn is_writable(path: &Path) -> bool {
 /// In a folder where new files can't be made, the file is written directly.
 pub fn write(path: &Path, text: &str, encoding: Encoding) -> io::Result<Encoding> {
     let (bytes, used) = encode(text, encoding);
+    write_bytes(path, &bytes)?;
+    Ok(used)
+}
+
+/// The bytes of a file, or `None` if there is no such file.
+pub fn read_if_exists(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What happened when a file was saved with [`save_checked`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// The text is on disk. `bytes` is what the file now holds.
+    Saved { bytes: Vec<u8>, encoding: Encoding },
+    /// Another program changed the file, so nothing was written.
+    ChangedOnDisk,
+}
+
+/// Saves a file, unless another program has changed it.
+///
+/// `known` is what the file held when My TXT last read or saved it (`None` if there
+/// was no file). If the file now holds something else, it is left alone.
+/// A file that has been deleted meanwhile is simply made again.
+pub fn save_checked(path: &Path, text: &str, encoding: Encoding, known: Option<&[u8]>) -> io::Result<SaveOutcome> {
+    let (bytes, encoding) = encode(text, encoding);
+    let on_disk = read_if_exists(path)?;
+    if on_disk.as_deref() == Some(bytes.as_slice()) {
+        return Ok(SaveOutcome::Saved { bytes, encoding }); // already there
+    }
+    if on_disk.is_some() && on_disk.as_deref() != known {
+        return Ok(SaveOutcome::ChangedOnDisk);
+    }
+    write_bytes(path, &bytes)?;
+    Ok(SaveOutcome::Saved { bytes, encoding })
+}
+
+fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!(".{name}.my-txt.tmp"));
     let atomic = (|| -> io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
-        f.write_all(&bytes)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         if let Ok(meta) = fs::metadata(&target) {
             fs::set_permissions(&tmp, meta.permissions())?;
         }
         fs::rename(&tmp, &target)
     })();
-    if atomic.is_err() {
+    if let Err(e) = atomic {
         let _ = fs::remove_file(&tmp);
-        fs::write(&target, &bytes)?;
+        // Writing directly empties the file first, so never do that when the disk is
+        // full or failing: the old text would be lost and the new text not saved.
+        if !matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidFilename) {
+            return Err(e);
+        }
+        fs::write(&target, bytes)?;
     }
-    Ok(used)
+    Ok(())
 }
 
 /// If `path` is a page inside the notes folder `root`, its page id
@@ -209,6 +256,50 @@ mod tests {
         let used = write(&path, "café 🙂", enc).unwrap();
         assert_eq!(used, Encoding::Utf8);
         assert_eq!(fs::read_to_string(&path).unwrap(), "café 🙂");
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_another_programs_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.txt");
+        fs::write(&path, "one").unwrap();
+        let known = fs::read(&path).unwrap();
+        fs::write(&path, "one, from the other program").unwrap();
+        let out = save_checked(&path, "one, from My TXT", Encoding::Utf8, Some(&known)).unwrap();
+        assert_eq!(out, SaveOutcome::ChangedOnDisk);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one, from the other program");
+    }
+
+    #[test]
+    fn save_works_when_nobody_else_changed_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.txt");
+        fs::write(&path, "one").unwrap();
+        let mut known = fs::read(&path).unwrap();
+        // Several saves in a row, each knowing what the one before wrote.
+        for text in ["one two", "one two three", "caf\u{e9}"] {
+            match save_checked(&path, text, Encoding::Utf8, Some(&known)).unwrap() {
+                SaveOutcome::Saved { bytes, .. } => known = bytes,
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn save_notices_a_file_that_appeared_or_disappeared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.txt");
+        // There was no file when the page was opened, but another program made one.
+        fs::write(&path, "theirs").unwrap();
+        assert_eq!(save_checked(&path, "mine", Encoding::Utf8, None).unwrap(), SaveOutcome::ChangedOnDisk);
+        // The file was deleted: saving makes it again, so the text isn't lost.
+        fs::remove_file(&path).unwrap();
+        save_checked(&path, "mine", Encoding::Utf8, Some(b"theirs")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        // The other program wrote exactly the same text: nothing to ask about.
+        let out = save_checked(&path, "mine", Encoding::Utf8, Some(b"old")).unwrap();
+        assert!(matches!(out, SaveOutcome::Saved { .. }));
     }
 
     #[test]
