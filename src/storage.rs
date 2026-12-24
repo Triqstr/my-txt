@@ -288,6 +288,27 @@ impl Notebook {
 /// The folder inside the notes folder where deleted pages go.
 pub const TRASH_DIR: &str = ".trash";
 
+/// What the trash held when it was looked at.
+#[derive(Debug, Default)]
+pub struct Trash {
+    /// The things directly in the trash folder (one dated folder per delete).
+    items: Vec<PathBuf>,
+    /// How many files they hold altogether.
+    pub files: usize,
+}
+
+/// How many files are in `path` (1 if it is a file). Links are counted, not followed.
+fn count_files(path: &Path) -> io::Result<usize> {
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Ok(1);
+    }
+    let mut n = 0;
+    for entry in fs::read_dir(path)? {
+        n += count_files(&entry?.path())?;
+    }
+    Ok(n)
+}
+
 /// True if `id` is the page `top` or one of its sub-pages (at any depth).
 pub fn is_within(id: &str, top: &str) -> bool {
     id == top || (id.starts_with(top) && id[top.len()..].starts_with('/'))
@@ -406,6 +427,52 @@ impl Notebook {
             let _ = fs::remove_dir(self.children_dir(parent)); // only succeeds when empty
         }
         Ok(dest)
+    }
+
+    /// What is in the trash right now. An empty list if there is no trash folder yet.
+    pub fn trash(&self) -> io::Result<Trash> {
+        let folder = self.root.join(TRASH_DIR);
+        let mut trash = Trash::default();
+        match fs::symlink_metadata(&folder) {
+            Ok(m) if m.is_dir() => {}
+            // A link could lead anywhere, so don't offer to delete what is behind it.
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{} is not a normal folder", folder.display()),
+                ))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(trash),
+            Err(e) => return Err(e),
+        }
+        for entry in fs::read_dir(&folder)? {
+            let path = entry?.path();
+            trash.files += count_files(&path)?;
+            trash.items.push(path);
+        }
+        Ok(trash)
+    }
+
+    /// Deletes for good what `trash` lists, and nothing else: anything put in the trash
+    /// after the list was made stays. If something can't be deleted, the rest still is,
+    /// and the first error is returned.
+    pub fn empty_trash(&self, trash: &Trash) -> io::Result<()> {
+        let folder = self.root.join(TRASH_DIR);
+        let mut result = Ok(());
+        for item in &trash.items {
+            if item.parent() != Some(folder.as_path()) {
+                continue; // never delete outside the trash
+            }
+            let deleted = fs::symlink_metadata(item).and_then(|m| {
+                // A link is removed itself; what it points to is left alone.
+                if m.is_dir() { fs::remove_dir_all(item) } else { fs::remove_file(item) }
+            });
+            match deleted {
+                Err(e) if e.kind() != io::ErrorKind::NotFound && result.is_ok() => result = Err(e),
+                _ => {}
+            }
+        }
+        result
     }
 
     /// Renames a page (its sub-pages move with it) and updates every `[[link]]`
@@ -863,6 +930,59 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(fs::read_to_string(a.join("Note.txt")).unwrap(), "first");
         assert_eq!(fs::read_to_string(b.join("Note.txt")).unwrap(), "second");
+    }
+
+    #[test]
+    fn emptying_the_trash_deletes_it_all_and_leaves_the_pages() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        assert_eq!(nb.trash().unwrap().files, 0); // no trash folder yet
+        nb.empty_trash(&nb.trash().unwrap()).unwrap();
+        nb.delete("Recipes/Soups").unwrap(); // Soups and its sub-page Tomato
+        nb.keep_copy("Home", b"other text").unwrap();
+        let trash = nb.trash().unwrap();
+        assert_eq!(trash.files, 3);
+        nb.empty_trash(&trash).unwrap();
+        assert_eq!(nb.trash().unwrap().files, 0);
+        assert_eq!(fs::read_dir(nb.root().join(TRASH_DIR)).unwrap().count(), 0);
+        assert_eq!(nb.pages().unwrap(), vec!["Home", "Recipes", "Recipes/Bread"]);
+        assert_eq!(nb.read("Recipes").unwrap(), "My recipes: [[Soups]] and [[Bread]]");
+        // The trash still works afterwards.
+        nb.delete("Recipes/Bread").unwrap();
+        assert_eq!(nb.trash().unwrap().files, 1);
+    }
+
+    #[test]
+    fn what_is_trashed_after_the_question_is_not_deleted() {
+        let (_dir, nb) = notebook();
+        recipes(&nb);
+        nb.delete("Recipes/Bread").unwrap();
+        let asked_about = nb.trash().unwrap();
+        let later = nb.delete("Recipes/Soups").unwrap();
+        nb.empty_trash(&asked_about).unwrap();
+        assert_eq!(nb.trash().unwrap().files, 2);
+        assert_eq!(fs::read_to_string(later.join("Recipes/Soups/Tomato.txt")).unwrap(), "Tomato soup");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn emptying_the_trash_never_follows_links_out_of_it() {
+        let (dir, nb) = notebook();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "keep me").unwrap();
+        nb.write("Note", "x").unwrap();
+        let folder = nb.delete("Note").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+        std::os::unix::fs::symlink(&outside, nb.root().join(TRASH_DIR).join("link")).unwrap();
+        nb.empty_trash(&nb.trash().unwrap()).unwrap();
+        assert_eq!(fs::read_dir(nb.root().join(TRASH_DIR)).unwrap().count(), 0);
+        assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "keep me");
+        // If .trash is itself a link, nothing is deleted.
+        fs::remove_dir(nb.root().join(TRASH_DIR)).unwrap();
+        std::os::unix::fs::symlink(&outside, nb.root().join(TRASH_DIR)).unwrap();
+        assert!(nb.trash().is_err());
+        assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "keep me");
     }
 
     #[test]

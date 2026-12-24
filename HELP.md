@@ -37,6 +37,9 @@ You can open and edit any text file on your computer, not just the pages in ~/My
 - From your file manager: right-click a .txt file and choose Open With, then My TXT. If My TXT is already open, the file opens in the same window.
 - From a terminal: my-txt path/to/file.txt
 - The file is edited where it is, and it saves by itself like a page. The title bar shows its name and folder.
+- Tabs: every file you open gets a tab above the text, with its name. It stays there while you click pages in the list, so you can go back to it with one click. Point at a tab to see where the file is.
+- Close a file with the × on its tab, or Ctrl+W while you are editing it. It is saved first. Closing only takes it out of My TXT; the file stays on your computer.
+- The tabs are remembered: files still open when you close My TXT have their tabs back next time (a file that was moved or deleted is left out).
 - A .txt file inside your notes folder opens as that page.
 - Files written by older programs (Latin-1 text, or with a byte order mark) open correctly and are saved back the same way, so letters like é are kept. This works for pages in your notes folder too. If you type something Latin-1 has no letter for, such as an emoji, the file is saved as UTF-8 instead.
 - A file you don't have permission to change opens read-only. Pictures and other files that are not plain text are not opened.
@@ -86,12 +89,13 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 - Click a result to open the page; the matching words are selected.
 - Press Escape, or empty the box, to see the whole page list again.
 
-## Rename and delete pages
+## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list.
+Use the Page button, or right-click a page in the list. Empty trash is in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
-- Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand. Empty .trash whenever you like.
+- Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
+- Empty trash: deletes everything in the .trash folder for good, after asking. The question says how many files there are, and you can't get them back afterwards. The trash holds pages you deleted and texts you chose not to keep; your other pages are not touched. If a file from the trash is open in a tab, its tab is closed first. My TXT never empties the trash by itself.
 
 ## Spell check
 
@@ -124,7 +128,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 ## Where your files are
 
 - Notes: ~/MyTXT (each page is a .txt file).
-- Deleted pages, and texts you chose not to keep: ~/MyTXT/.trash
+- Deleted pages, and texts you chose not to keep: ~/MyTXT/.trash (until you choose Page, then Empty trash)
 - Settings: ~/.config/my-txt/settings.conf
 - Your dictionary words: ~/.config/my-txt/words.txt
 - Uninstalling My TXT (sudo apt remove my-txt) keeps your notes and settings.
@@ -133,6 +137,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 
 - F1: this help
 - Ctrl+O: open any .txt file
+- Ctrl+W: close the opened file you are editing (its tab goes away; the file stays on your computer)
 - Ctrl+S: save now
 - Ctrl+L: add a link to a sub-page at the cursor
 - F2: rename the page

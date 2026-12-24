@@ -69,6 +69,13 @@ struct Ui {
     /// The Open file window while it is showing (GTK closes it if nothing holds on to it).
     #[allow(deprecated)]
     file_chooser: RefCell<Option<gtk::FileChooserNative>>,
+    /// Files from outside the notes folder that stay open as tabs until closed.
+    open_files: RefCell<Vec<String>>,
+    /// Where that list is kept between runs.
+    open_files_path: std::path::PathBuf,
+    /// The row of tabs above the text, and the strip that holds it (hidden when empty).
+    tabs_box: gtk::Box,
+    tabs_bar: gtk::ScrolledWindow,
     /// Pages whose sub-pages are folded away in the page list.
     collapsed: RefCell<std::collections::HashSet<String>>,
     /// True while `select_mark` counts: from a plain click until the next key press.
@@ -193,7 +200,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page")
+        .tooltip_text("Rename or delete this page, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -240,10 +247,14 @@ fn build_window(app: &gtk::Application) {
     new_button.set_popover(Some(&new_popover));
     let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
 
-    // "Page" menu: rename or delete the page that is open.
+    // "Page" menu: rename or delete the page that is open, and empty the trash.
     let page_menu = gio::Menu::new();
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
+    // In its own part of the menu, because it isn't about the open page.
+    let trash_section = gio::Menu::new();
+    trash_section.append(Some("Empty trash…"), Some("win.empty-trash"));
+    page_menu.append_section(None, &trash_section);
     page_button.set_menu_model(Some(&page_menu));
     link_button.set_popover(Some(&link_popover));
 
@@ -289,9 +300,25 @@ fn build_window(app: &gtk::Application) {
         .vexpand(true)
         .build();
 
+    // Tabs for opened .txt files, above the text. Hidden while no file is open.
+    let tabs_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    tabs_box.set_margin_start(4);
+    tabs_box.set_margin_end(4);
+    tabs_box.set_margin_top(4);
+    tabs_box.set_margin_bottom(4);
+    let tabs_bar = gtk::ScrolledWindow::builder()
+        .child(&tabs_box)
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .visible(false)
+        .build();
+    let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    right.append(&tabs_bar);
+    right.append(&text_scroll);
+
     let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
     paned.set_start_child(Some(&list_scroll));
-    paned.set_end_child(Some(&text_scroll));
+    paned.set_end_child(Some(&right));
     paned.set_resize_start_child(false);
     paned.set_shrink_start_child(false);
     paned.set_position(240);
@@ -328,6 +355,10 @@ fn build_window(app: &gtk::Application) {
         mark_active: Cell::new(false),
         file_chooser: RefCell::new(None),
         collapsed: RefCell::new(std::collections::HashSet::new()),
+        open_files: RefCell::new(Vec::new()),
+        open_files_path: settings::config_path().with_file_name(".open-files"),
+        tabs_box,
+        tabs_bar,
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
@@ -606,6 +637,16 @@ fn build_window(app: &gtk::Application) {
         add_action("open-file", &["<Control>o"], Box::new(move || ui.choose_file()));
     }
     {
+        let ui = ui.clone();
+        add_action("close-file", &["<Control>w"], Box::new(move || {
+            let current = ui.state.borrow().current.clone();
+            match current {
+                Some(id) if textfile::is_external(&id) => ui.close_tab(&id),
+                _ => ui.set_status("Ctrl+W closes a .txt file you opened. Pages in your notes folder stay in the list."),
+            }
+        }));
+    }
+    {
         let link_button = link_button.clone();
         add_action("add-link", &["<Control>l"], Box::new(move || link_button.popup()));
     }
@@ -616,6 +657,10 @@ fn build_window(app: &gtk::Application) {
     {
         let ui = ui.clone();
         add_action("delete-page", &[], Box::new(move || ui.ask_delete()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("empty-trash", &[], Box::new(move || ui.ask_empty_trash()));
     }
     {
         let ui = ui.clone();
@@ -728,6 +773,15 @@ fn build_window(app: &gtk::Application) {
         if let Some(first) = first {
             ui.open_page(&first, false);
         }
+    }
+    // Bring back the tabs of files that were open last time (if they still exist).
+    {
+        let files: Vec<String> = textfile::load_open_list(&ui.open_files_path)
+            .into_iter()
+            .filter(|f| std::path::Path::new(f).is_file())
+            .collect();
+        *ui.open_files.borrow_mut() = files;
+        ui.rebuild_tabs();
     }
     ui.set_status(&format!("Notes folder: {}", ui.state.borrow().notebook.root().display()));
     if ui.settings.borrow().start_maximized {
@@ -911,7 +965,8 @@ impl Ui {
         let writable = !external || textfile::is_writable(std::path::Path::new(id));
         self.text_view.set_editable(writable);
         if external {
-            let mut msg = format!("Opened {id}");
+            self.add_tab(id);
+            let mut msg = format!("Opened {id}. It stays in the tabs above the text until you close it (×).");
             if !writable {
                 msg.push_str(" (read-only: you don't have permission to change it)");
             } else if encoding == Encoding::Latin1 {
@@ -920,6 +975,7 @@ impl Ui {
             self.set_status(&msg);
         }
         self.update_title();
+        self.rebuild_tabs();
         self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
         // Unfold the pages above this one, so it shows (and stays picked) in the list.
         {
@@ -931,6 +987,113 @@ impl Ui {
             }
         }
         self.reload_list();
+    }
+
+    /// Keeps an opened file in the tabs (and remembers it for next time).
+    fn add_tab(&self, path: &str) {
+        let added = {
+            let mut files = self.open_files.borrow_mut();
+            if files.iter().any(|f| f == path) {
+                false
+            } else {
+                files.push(path.to_string());
+                true
+            }
+        };
+        if added {
+            self.save_tabs();
+        }
+    }
+
+    fn save_tabs(&self) {
+        let result = textfile::save_open_list(&self.open_files_path, &self.open_files.borrow());
+        if let Err(e) = result {
+            eprintln!("My TXT: could not write {}: {e}", self.open_files_path.display());
+        }
+    }
+
+    /// Redraws the tabs: one per opened file, the one being edited highlighted.
+    fn rebuild_tabs(self: &Rc<Self>) {
+        while let Some(child) = self.tabs_box.first_child() {
+            self.tabs_box.remove(&child);
+        }
+        let current = self.state.borrow().current.clone();
+        let files = self.open_files.borrow().clone();
+        for path in &files {
+            let open = gtk::Button::builder()
+                .label(textfile::tab_name(path))
+                .tooltip_text(path.as_str())
+                .build();
+            if current.as_deref() == Some(path.as_str()) {
+                open.add_css_class("suggested-action");
+            }
+            let close = gtk::Button::builder()
+                .icon_name("window-close-symbolic")
+                .tooltip_text("Close this file (Ctrl+W). It stays on your computer.")
+                .build();
+            let tab = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            tab.add_css_class("linked");
+            tab.append(&open);
+            tab.append(&close);
+            self.tabs_box.append(&tab);
+            {
+                let ui = self.clone();
+                let path = path.clone();
+                open.connect_clicked(move |_| {
+                    if std::path::Path::new(&path).is_file() {
+                        ui.open_page(&path, true);
+                        ui.text_view.grab_focus();
+                    } else {
+                        ui.set_status(&format!("{path} is no longer there, so its tab was closed"));
+                        ui.close_tab(&path);
+                    }
+                });
+            }
+            {
+                let ui = self.clone();
+                let path = path.clone();
+                close.connect_clicked(move |_| ui.close_tab(&path));
+            }
+        }
+        self.tabs_bar.set_visible(!files.is_empty());
+    }
+
+    /// The × on a tab (or Ctrl+W): saves the file, removes its tab, and if it was
+    /// being edited, shows the tab beside it or the page you were on before.
+    fn close_tab(self: &Rc<Self>, path: &str) {
+        let is_current = self.state.borrow().current.as_deref() == Some(path);
+        if is_current && !self.save() {
+            return; // Keep it open: its changes couldn't be saved.
+        }
+        let next_tab = {
+            let mut files = self.open_files.borrow_mut();
+            let pos = files.iter().position(|f| f == path);
+            if let Some(i) = pos {
+                files.remove(i);
+            }
+            pos.and_then(|i| files.get(i).or_else(|| i.checked_sub(1).and_then(|j| files.get(j))).cloned())
+        };
+        self.save_tabs();
+        self.state.borrow_mut().history.retain(|h| h != path);
+        if is_current {
+            let next = next_tab.or_else(|| {
+                let st = self.state.borrow();
+                st.history.iter().rev().find(|h| !textfile::is_external(h)).cloned()
+            });
+            let next = next.unwrap_or_else(|| HOME_PAGE.to_string());
+            // The file is saved, so leave it without saving again.
+            self.state.borrow_mut().current = None;
+            self.open_page(&next, false);
+            if self.state.borrow().current.is_none() {
+                let first = self.state.borrow().notebook.pages().ok().and_then(|p| p.into_iter().next());
+                if let Some(first) = first {
+                    self.open_page(&first, false);
+                }
+            }
+            self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        }
+        self.rebuild_tabs();
+        self.set_status(&format!("Closed {}", textfile::tab_name(path)));
     }
 
     /// After following a link: show only that page's branch in the list.
@@ -1145,6 +1308,49 @@ impl Ui {
         self.open_page(&next, false);
         self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
         self.set_status(&format!("Deleted \"{}\" (moved to .trash)", storage::page_title(&id)));
+    }
+
+    /// "Empty trash…": asks first, saying how many files will be gone for good.
+    fn ask_empty_trash(self: &Rc<Self>) {
+        let trash = match self.state.borrow().notebook.trash() {
+            Ok(t) => t,
+            Err(e) => {
+                self.set_status(&format!("Can't look in the trash: {e}"));
+                return;
+            }
+        };
+        if trash.files == 0 {
+            self.set_status("The trash is already empty");
+            return;
+        }
+        let files = if trash.files == 1 { "1 file".to_string() } else { format!("{} files", trash.files) };
+        let message = format!(
+            "Delete {files} in the My TXT trash for good?\n\n\
+             These are pages you deleted, and texts you chose not to keep. \
+             You can't get them back afterwards. Your other pages are not touched."
+        );
+        let ui = self.clone();
+        self.ask("Empty trash", &message, None, "Empty trash", true, move |_| ui.empty_trash(&trash, &files));
+    }
+
+    fn empty_trash(self: &Rc<Self>, trash: &storage::Trash, files: &str) {
+        // A file in the trash can be open in a tab (with Ctrl+O). Close it first,
+        // so My TXT isn't left editing a file that is gone.
+        let folder = self.state.borrow().notebook.root().join(storage::TRASH_DIR);
+        let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
+        let in_trash = |f: &String| std::path::Path::new(f).starts_with(&folder);
+        let open: Vec<String> = self.open_files.borrow().iter().filter(|f| in_trash(f)).cloned().collect();
+        for file in &open {
+            self.close_tab(file);
+            if self.open_files.borrow().contains(file) {
+                return; // It couldn't be saved; the message line or a question says why.
+            }
+        }
+        let result = self.state.borrow().notebook.empty_trash(trash);
+        self.set_status(&match result {
+            Ok(()) => format!("Trash emptied ({files} deleted)"),
+            Err(e) => format!("Some of the trash could not be deleted: {e}"),
+        });
     }
 
     fn go_back(self: &Rc<Self>) {

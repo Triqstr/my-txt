@@ -206,6 +206,36 @@ pub fn display_name(path: &Path) -> String {
     }
 }
 
+/// The list of files kept open as tabs: one full path per line.
+/// Lines that aren't full paths, and repeats, are skipped.
+pub fn load_open_list(path: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in fs::read_to_string(path).unwrap_or_default().lines() {
+        let line = line.trim_end_matches('\r');
+        if is_external(line) && !out.iter().any(|o| o == line) {
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+/// Saves the list of files kept open as tabs.
+pub fn save_open_list(path: &Path, files: &[String]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut text = files.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    fs::write(path, text)
+}
+
+/// The short name shown on a file's tab: `list.txt`.
+pub fn tab_name(path: &str) -> String {
+    Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +395,24 @@ mod tests {
     #[test]
     fn display_name_shows_file_and_folder() {
         assert_eq!(display_name(Path::new("/home/john/Documents/list.txt")), "list.txt (/home/john/Documents)");
+    }
+
+    #[test]
+    fn open_tabs_are_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("cfg/.open-files");
+        assert!(load_open_list(&list).is_empty());
+        let files = vec!["/home/john/a.txt".to_string(), "/home/john/My Notes/b.txt".to_string()];
+        save_open_list(&list, &files).unwrap();
+        assert_eq!(load_open_list(&list), files);
+        fs::write(&list, "/x/a.txt\r\nnot a path\n/x/a.txt\n\n/x/b.txt").unwrap();
+        assert_eq!(load_open_list(&list), vec!["/x/a.txt".to_string(), "/x/b.txt".to_string()]);
+        save_open_list(&list, &[]).unwrap();
+        assert!(load_open_list(&list).is_empty());
+    }
+
+    #[test]
+    fn tabs_show_the_file_name() {
+        assert_eq!(tab_name("/home/john/Documents/list.txt"), "list.txt");
     }
 }

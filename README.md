@@ -39,7 +39,8 @@ Use the **Page** button, or right-click a page in the list:
 - **Delete page…** deletes the page and all its sub-pages, after asking.
   They are moved to the hidden `.trash` folder inside your notes folder
   (`~/MyTXT/.trash`), in a folder named by date and time, so you can get
-  them back by moving the files back by hand. Empty `.trash` whenever you like.
+  them back by moving the files back by hand.
+- **Empty trash…** deletes everything in `.trash` for good, after asking.
 
 ## Spell check
 
@@ -97,7 +98,7 @@ from one version to the next.
 
 ### Goals before 1.0
 
-- Confirm that Check for updates installs a real new release from start to finish.
+- Done in December 2026: Check for updates installed a real new release (0.5.3) from start to finish.
 - Have other people use it, and fix the serious bugs they find.
 
 ### Back up your notes
