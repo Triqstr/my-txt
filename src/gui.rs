@@ -11,6 +11,7 @@ use gtk::glib;
 use gtk::pango;
 use gtk::prelude::*;
 
+use crate::autocopy;
 use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
@@ -491,6 +492,54 @@ fn build_window(app: &gtk::Application) {
                 ui.mark_active.set(false);
             }
             glib::Propagation::Proceed
+        });
+        text_view.add_controller(keys);
+    }
+
+    // "Copy highlighted text" (Settings): copy when the mouse button or key that
+    // highlighted the text is let go. Text highlighted by My TXT itself, such as a
+    // search match, is not copied.
+    {
+        // Watches the raw button events, because dragging makes GTK's click gestures give up.
+        let ui_mouse = ui.clone();
+        let mouse = gtk::EventControllerLegacy::new();
+        mouse.set_propagation_phase(gtk::PropagationPhase::Capture);
+        mouse.connect_event(move |_, event| {
+            let left_button_up = event.event_type() == gtk::gdk::EventType::ButtonRelease
+                && event.downcast_ref::<gtk::gdk::ButtonEvent>().is_some_and(|b| b.button() == 1);
+            if left_button_up {
+                // Wait until the text box has finished with the click.
+                let ui = ui_mouse.clone();
+                glib::idle_add_local_once(move || ui.copy_highlighted());
+            }
+            glib::Propagation::Proceed
+        });
+        text_view.add_controller(mouse);
+
+        let keys = gtk::EventControllerKey::new();
+        // Run before the text box moves the cursor, to know what was highlighted until now.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let before: Rc<Cell<Option<Option<(i32, i32)>>>> = Rc::new(Cell::new(None));
+        {
+            let (ui, before) = (ui.clone(), before.clone());
+            keys.connect_key_pressed(move |_, key, _, mods| {
+                let highlights = autocopy::key_highlights(
+                    key.name().as_deref().unwrap_or(""),
+                    mods.contains(gtk::gdk::ModifierType::CONTROL_MASK),
+                    mods.contains(gtk::gdk::ModifierType::SHIFT_MASK),
+                );
+                before.set(highlights.then(|| ui.highlighted_range()));
+                glib::Propagation::Proceed
+            });
+        }
+        let ui = ui.clone();
+        keys.connect_key_released(move |_, _, _, _| {
+            let Some(was) = before.get() else { return };
+            let now = ui.highlighted_range();
+            if now != was {
+                before.set(Some(now));
+                ui.copy_highlighted();
+            }
         });
         text_view.add_controller(keys);
     }
@@ -2243,6 +2292,24 @@ impl Ui {
         }
     }
 
+    /// Where the highlighted text starts and ends, if any is highlighted.
+    fn highlighted_range(&self) -> Option<(i32, i32)> {
+        self.buffer.selection_bounds().map(|(start, end)| (start.offset(), end.offset()))
+    }
+
+    /// Copies the highlighted text, when "Copy highlighted text" is on in Settings.
+    fn copy_highlighted(&self) {
+        if !self.settings.borrow().copy_on_highlight {
+            return;
+        }
+        let Some((start, end)) = self.buffer.selection_bounds() else { return };
+        let text = self.buffer.text(&start, &end, false);
+        if autocopy::worth_copying(&text) {
+            self.buffer.copy_clipboard(&self.text_view.clipboard());
+            self.set_status(&autocopy::copied_message(&text));
+        }
+    }
+
     /// Selects the first place `query` appears in the page and scrolls to it.
     fn select_text(&self, query: &str) {
         let found = self
@@ -2583,12 +2650,28 @@ impl Ui {
             grid.attach(&dropdown, 1, 6, 1, 1);
         }
 
+        // Copy text as soon as it is highlighted.
+        let auto_copy = gtk::Switch::builder()
+            .active(current.copy_on_highlight)
+            .halign(gtk::Align::Start)
+            .tooltip_text("Text you highlight in a page is copied straight away, without Ctrl+C")
+            .build();
+        {
+            let ui = self.clone();
+            auto_copy.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.copy_on_highlight = on);
+            });
+        }
+        grid.attach(&label("Copy highlighted text"), 0, 7, 1, 1);
+        grid.attach(&auto_copy, 1, 7, 1, 1);
+
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 7, 2, 1);
+        grid.attach(&hint, 0, 8, 2, 1);
 
         // Updates.
         let update_status = gtk::Label::builder()
@@ -2690,9 +2773,9 @@ impl Ui {
         let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         update_buttons.append(&check_button);
         update_buttons.append(&install_button);
-        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 8, 2, 1);
-        grid.attach(&label("Updates"), 0, 9, 1, 1);
-        grid.attach(&update_buttons, 1, 9, 1, 1);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 9, 2, 1);
+        grid.attach(&label("Updates"), 0, 10, 1, 1);
+        grid.attach(&update_buttons, 1, 10, 1, 1);
         // Test versions: for trying out changes from Develop before they reach master.
         let tests = gtk::Switch::builder()
             .active(current.test_updates)
@@ -2708,9 +2791,9 @@ impl Ui {
                 install.set_visible(false); // the earlier answer may no longer apply
             });
         }
-        grid.attach(&label("Get test versions"), 0, 10, 1, 1);
-        grid.attach(&tests, 1, 10, 1, 1);
-        grid.attach(&update_status, 0, 11, 2, 1);
+        grid.attach(&label("Get test versions"), 0, 11, 1, 1);
+        grid.attach(&tests, 1, 11, 1, 1);
+        grid.attach(&update_status, 0, 12, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -2736,7 +2819,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 12, 2, 1);
+        grid.attach(&buttons, 0, 13, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

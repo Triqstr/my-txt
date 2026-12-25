@@ -71,6 +71,17 @@ Besides dragging with the mouse and Shift+click, you can select text with two cl
 - The start or end click counts until you type or move the cursor with the keys.
 - If Alt+click moves the window instead of selecting, your desktop uses Alt for moving windows. Use Shift+click instead, or turn that off in your desktop's window settings.
 
+## Copy text by highlighting it
+
+My TXT can copy text as soon as you highlight it, so you don't need Ctrl+C. This is off until you turn it on: open Settings and switch on Copy highlighted text.
+
+- Highlight text in a page or an opened file by dragging, double-clicking a word, triple-clicking a line, with Shift and the arrow keys, with Ctrl+A, or with the Ctrl and Alt clicks above. It is copied when you let go, and the message line says how many characters were copied.
+- Paste it anywhere with Ctrl+V.
+- Each time you highlight something, it replaces what you copied before. To paste over some text, don't highlight that text first, because that copies it. Instead, delete the old text, then copy the new text and paste it. Or turn the setting off while you do it.
+- Blank text (only spaces or empty lines) is not copied, so a slip of the mouse doesn't lose what you copied before.
+- Words that My TXT highlights itself, such as a search result, are not copied. Select All in the right-click menu isn't either; use Ctrl+A.
+- Ctrl+C and Ctrl+X work as usual, whether the setting is on or off.
+
 ## Links and sub-pages
 
 - A link to another page is written in the text as [[Page name]]. Links are shown in blue and underlined.
@@ -131,6 +142,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Start maximized: open the window filling the screen, with the title bar and panel still showing.
 - Start full screen: open in full screen. F11 switches full screen on and off at any time; the toolbar stays visible.
 - Spell check and Spelling language (see Spell check above).
+- Copy highlighted text: copies text as soon as you highlight it (see Copy text by highlighting it above). Off unless you turn it on.
 - Check for updates and Get test versions (see Updates below).
 
 ## Updates

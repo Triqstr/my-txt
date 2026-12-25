@@ -91,13 +91,18 @@ My TXT checks the file before every save. If another program changed it:
 - With no starting click, **Ctrl**+double-click selects from the left margin
   to the click, and **Alt**+double-click from the click to the right margin.
 
+## Copy text by highlighting it
+
+Turn on **Copy highlighted text** in Settings, and text you highlight in a
+page is copied as soon as you let go, without Ctrl+C. It is off to begin with.
+
 ## Project status
 
 Version 0.5: sub-pages, links, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file,
-importing .txt files as pages, and
-Ctrl/Alt click selecting.
+importing .txt files as pages,
+Ctrl/Alt click selecting, and copying text by highlighting it.
 
 My TXT is **alpha**. I have used it every day for my own notes since I made it
 in December 2026, but nobody else has tried it yet. A version number starting

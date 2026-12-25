@@ -31,6 +31,8 @@ pub struct Settings {
     pub spell_check: bool,
     /// Dictionary language such as "en_US". Empty means the computer's language.
     pub spell_language: String,
+    /// Copy text to the clipboard as soon as it is highlighted.
+    pub copy_on_highlight: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             test_updates: false,
             spell_check: true,
             spell_language: String::new(),
+            copy_on_highlight: false,
         }
     }
 }
@@ -91,6 +94,7 @@ impl Settings {
                 "test_updates" => s.test_updates = parse_bool(value).unwrap_or(s.test_updates),
                 "spell_check" => s.spell_check = parse_bool(value).unwrap_or(s.spell_check),
                 "spell_language" => s.spell_language = value.to_string(),
+                "copy_on_highlight" => s.copy_on_highlight = parse_bool(value).unwrap_or(s.copy_on_highlight),
                 _ => {}
             }
         }
@@ -107,7 +111,8 @@ impl Settings {
              start_fullscreen = {}\n\
              test_updates = {}\n\
              spell_check = {}\n\
-             spell_language = {}\n",
+             spell_language = {}\n\
+             copy_on_highlight = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
@@ -115,7 +120,8 @@ impl Settings {
             self.start_fullscreen,
             self.test_updates,
             self.spell_check,
-            one_line(&self.spell_language)
+            one_line(&self.spell_language),
+            self.copy_on_highlight
         )
     }
 
@@ -183,6 +189,7 @@ mod tests {
         assert!(!s.test_updates);
         assert!(s.spell_check, "spell check is on unless turned off");
         assert_eq!(s.spell_language, "");
+        assert!(!s.copy_on_highlight, "automatic copying is off unless turned on");
     }
 
     #[test]
@@ -190,6 +197,12 @@ mod tests {
         // Files written before spell check existed have no spell_check line.
         let s = Settings::parse("dark_mode = true\n");
         assert!(s.spell_check);
+    }
+
+    #[test]
+    fn an_older_settings_file_leaves_automatic_copying_off() {
+        assert!(!Settings::parse("dark_mode = true\n").copy_on_highlight);
+        assert!(Settings::parse("copy_on_highlight = true\n").copy_on_highlight);
     }
 
     #[test]
@@ -205,6 +218,7 @@ mod tests {
             test_updates: true,
             spell_check: false,
             spell_language: "de_DE".into(),
+            copy_on_highlight: true,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
