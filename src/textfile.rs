@@ -131,7 +131,8 @@ pub fn save_checked(path: &Path, text: &str, encoding: Encoding, known: Option<&
     Ok(SaveOutcome::Saved { bytes, encoding })
 }
 
-fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Saves bytes exactly as they are, through a temporary file (see [`write`]).
+pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

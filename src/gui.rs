@@ -69,6 +69,8 @@ struct Ui {
     /// The Open file window while it is showing (GTK closes it if nothing holds on to it).
     #[allow(deprecated)]
     file_chooser: RefCell<Option<gtk::FileChooserNative>>,
+    /// The page shown by the last import, and the page it was put under (`None`: the top).
+    last_import: RefCell<Option<(String, Option<String>)>>,
     /// Files from outside the notes folder that stay open as tabs until closed.
     open_files: RefCell<Vec<String>>,
     /// Where that list is kept between runs.
@@ -200,7 +202,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page, or empty the trash")
+        .tooltip_text("Rename or delete this page, import .txt files, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -247,10 +249,13 @@ fn build_window(app: &gtk::Application) {
     new_button.set_popover(Some(&new_popover));
     let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
 
-    // "Page" menu: rename or delete the page that is open, and empty the trash.
+    // "Page" menu: rename or delete the page that is open, import files, and empty the trash.
     let page_menu = gio::Menu::new();
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
+    let import_section = gio::Menu::new();
+    import_section.append(Some("Import .txt files…"), Some("win.import-files"));
+    page_menu.append_section(None, &import_section);
     // In its own part of the menu, because it isn't about the open page.
     let trash_section = gio::Menu::new();
     trash_section.append(Some("Empty trash…"), Some("win.empty-trash"));
@@ -355,6 +360,7 @@ fn build_window(app: &gtk::Application) {
         mark_active: Cell::new(false),
         file_chooser: RefCell::new(None),
         collapsed: RefCell::new(std::collections::HashSet::new()),
+        last_import: RefCell::new(None),
         open_files: RefCell::new(Vec::new()),
         open_files_path: settings::config_path().with_file_name(".open-files"),
         tabs_box,
@@ -638,6 +644,10 @@ fn build_window(app: &gtk::Application) {
     }
     {
         let ui = ui.clone();
+        add_action("import-files", &["<Control>i"], Box::new(move || ui.ask_import()));
+    }
+    {
+        let ui = ui.clone();
         add_action("close-file", &["<Control>w"], Box::new(move || {
             let current = ui.state.borrow().current.clone();
             match current {
@@ -793,6 +803,23 @@ fn build_window(app: &gtk::Application) {
     window.present();
     ui.text_view.grab_focus();
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
+}
+
+/// Scrolls a list so its picked row is in view (after a moment, once the rows have their size).
+fn show_selected_row(list: &gtk::ListBox) {
+    let list = list.clone();
+    glib::timeout_add_local_once(Duration::from_millis(100), move || {
+        let Some(row) = list.selected_row() else { return };
+        let Some(scroll) = list.ancestor(gtk::ScrolledWindow::static_type()) else { return };
+        let Some(scroll) = scroll.downcast_ref::<gtk::ScrolledWindow>() else { return };
+        if let Some(b) = row.compute_bounds(&list) {
+            let adj = scroll.vadjustment();
+            let (top, bottom) = (f64::from(b.y()), f64::from(b.y() + b.height()));
+            if top < adj.value() || bottom > adj.value() + adj.page_size() {
+                adj.set_value(top - adj.page_size() / 2.0);
+            }
+        }
+    });
 }
 
 /// Asks GTK for its dark (or normal) style.
@@ -1844,15 +1871,33 @@ impl Ui {
     }
 
     /// The Open button (Ctrl+O): pick a file to open.
-    #[allow(deprecated)] // FileChooserNative still works, and runs on the older GTK of Debian 12.
     fn choose_file(self: &Rc<Self>) {
+        let ui = self.clone();
+        self.pick_files("Open a text file", "_Open", false, move |paths| {
+            for path in paths {
+                ui.open_file(&path);
+                ui.text_view.grab_focus();
+            }
+        });
+    }
+
+    /// Shows the file picker, and hands the chosen files to `on_files`.
+    #[allow(deprecated)] // FileChooserNative still works, and runs on the older GTK of Debian 12.
+    fn pick_files(
+        self: &Rc<Self>,
+        title: &str,
+        accept_label: &str,
+        several: bool,
+        on_files: impl Fn(Vec<std::path::PathBuf>) + 'static,
+    ) {
         let chooser = gtk::FileChooserNative::new(
-            Some("Open a text file"),
+            Some(title),
             Some(&self.window),
             gtk::FileChooserAction::Open,
-            Some("_Open"),
+            Some(accept_label),
             Some("_Cancel"),
         );
+        chooser.set_select_multiple(several);
         let text = gtk::FileFilter::new();
         text.set_name(Some("Text files"));
         text.add_mime_type("text/plain");
@@ -1873,17 +1918,276 @@ impl Ui {
         }
         let ui = self.clone();
         chooser.connect_response(move |chooser, response| {
-            if response == gtk::ResponseType::Accept {
-                if let Some(path) = chooser.file().and_then(|f| f.path()) {
-                    ui.open_file(&path);
-                    ui.text_view.grab_focus();
-                }
-            }
+            let files = chooser.files();
             chooser.destroy();
             ui.file_chooser.borrow_mut().take();
+            if response == gtk::ResponseType::Accept {
+                let paths: Vec<_> = (0..files.n_items())
+                    .filter_map(|i| files.item(i).and_downcast::<gio::File>().and_then(|f| f.path()))
+                    .collect();
+                if !paths.is_empty() {
+                    on_files(paths);
+                }
+            }
         });
         chooser.show();
         *self.file_chooser.borrow_mut() = Some(chooser);
+    }
+
+    /// "Import .txt files…" (Ctrl+I): pick files, then the page they go under.
+    fn ask_import(self: &Rc<Self>) {
+        let ui = self.clone();
+        self.pick_files("Import .txt files as pages", "_Next", true, move |paths| ui.ask_import_place(paths));
+    }
+
+    /// Second step of an import: choose the page (heading) the new pages go under.
+    fn ask_import_place(self: &Rc<Self>, paths: Vec<std::path::PathBuf>) {
+        let pages = match self.state.borrow().notebook.pages() {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status(&format!("Can't read the notes folder: {e}"));
+                return;
+            }
+        };
+        let win = gtk::Window::builder()
+            .title("Import .txt files")
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(420)
+            .default_height(480)
+            .build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let what = match paths.as_slice() {
+            [one] => format!("Put \"{}\" under which page?", textfile::tab_name(&one.to_string_lossy())),
+            many => format!("Put these {} files under which page?", many.len()),
+        };
+        col.append(&gtk::Label::builder().label(what).xalign(0.0).wrap(true).max_width_chars(50).build());
+        let find = gtk::SearchEntry::builder().placeholder_text("Find a page").build();
+        col.append(&find);
+
+        // The first row is the top of the list; the others are your pages, indented as in the page list.
+        // A row's widget name is its page id, or empty for the top.
+        let list = gtk::ListBox::new();
+        list.set_activate_on_single_click(false);
+        let add_row = |id: &str, text: &str, indent: usize| {
+            let label = gtk::Label::builder()
+                .label(text)
+                .xalign(0.0)
+                .margin_start(6 + 18 * indent as i32)
+                .margin_top(4)
+                .margin_bottom(4)
+                .ellipsize(pango::EllipsizeMode::End)
+                .build();
+            let row = gtk::ListBoxRow::builder().child(&label).build();
+            row.set_widget_name(id);
+            list.append(&row);
+            row
+        };
+        let top = add_row("", "Top of the list (not under a page)", 0);
+        // Start on the open page. Right after an import, start on the same heading as last
+        // time instead, so files imported one by one don't end up under each other.
+        let mut current = self.state.borrow().current.clone();
+        if let Some((page, parent)) = &*self.last_import.borrow() {
+            if current.as_ref() == Some(page) {
+                current = parent.clone();
+            }
+        }
+        let mut chosen = top;
+        for id in &pages {
+            let row = add_row(id, storage::page_title(id), storage::depth(id));
+            if current.as_deref() == Some(id.as_str()) {
+                chosen = row;
+            }
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .has_frame(true)
+            .build();
+        col.append(&scroll);
+
+        let place = gtk::Label::builder().xalign(0.0).ellipsize(pango::EllipsizeMode::Start).build();
+        col.append(&place);
+        let cancel = gtk::Button::with_label("Cancel");
+        let ok = gtk::Button::with_label("Import");
+        ok.add_css_class("suggested-action");
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&cancel);
+        buttons.append(&ok);
+        col.append(&buttons);
+        win.set_child(Some(&col));
+
+        {
+            let (place, ok) = (place.clone(), ok.clone());
+            list.connect_row_selected(move |_, row| {
+                ok.set_sensitive(row.is_some());
+                place.set_text(&match row.map(|r| r.widget_name()) {
+                    None => "No page matches".to_string(),
+                    Some(id) if id.is_empty() => "Goes at the top of the list".to_string(),
+                    Some(id) => format!("Goes under: {}", id.replace('/', " › ")),
+                });
+            });
+        }
+        list.select_row(Some(&chosen));
+
+        // Typing in the find box leaves only the matching pages, with the first one picked.
+        {
+            let find = find.clone();
+            list.set_filter_func(move |row| {
+                let words = find.text().trim().to_lowercase();
+                let id = row.widget_name();
+                words.is_empty() || storage::page_title(&id).to_lowercase().contains(&words)
+            });
+        }
+        {
+            let list = list.clone();
+            find.connect_changed(move |find| {
+                list.invalidate_filter();
+                let words = find.text().trim().to_lowercase();
+                if words.is_empty() {
+                    return;
+                }
+                let matches = |id: &str| storage::page_title(id).to_lowercase().contains(&words);
+                if list.selected_row().is_some_and(|r| matches(&r.widget_name())) {
+                    return;
+                }
+                let mut i = 0;
+                let mut first = None;
+                while let Some(row) = list.row_at_index(i) {
+                    if matches(&row.widget_name()) {
+                        first = Some(row);
+                        break;
+                    }
+                    i += 1;
+                }
+                list.select_row(first.as_ref());
+            });
+        }
+
+        // Import button, Enter in the find box, or double-click (or Enter) on a page.
+        let go = {
+            let (ui, win, list) = (self.clone(), win.clone(), list.clone());
+            move || {
+                let Some(row) = list.selected_row() else { return };
+                let id = row.widget_name().to_string();
+                win.close();
+                ui.import_files(&paths, (!id.is_empty()).then_some(id.as_str()));
+            }
+        };
+        {
+            let go = go.clone();
+            ok.connect_clicked(move |_| go());
+        }
+        {
+            let go = go.clone();
+            find.connect_activate(move |_| go());
+        }
+        list.connect_row_activated(move |_, _| go());
+        {
+            let win = win.clone();
+            cancel.connect_clicked(move |_| win.close());
+        }
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+        find.grab_focus();
+        show_selected_row(&list);
+    }
+
+    /// Imports the files, shows the first new page, and says what happened.
+    fn import_files(self: &Rc<Self>, paths: &[std::path::PathBuf], parent: Option<&str>) {
+        let mut made = Vec::new();
+        let mut notes = Vec::new();
+        for path in paths {
+            let name = textfile::tab_name(&path.to_string_lossy());
+            let result = self.state.borrow().notebook.import(parent, path);
+            match result {
+                Ok(page) => {
+                    if page.numbered {
+                        let title = storage::page_title(&page.id);
+                        notes.push(format!("{name} became \"{title}\", because that name was already used here."));
+                    }
+                    made.push(page.id);
+                }
+                Err(e) => notes.push(format!("{name} was not imported: {e}.")),
+            }
+        }
+        if let Some(first) = made.first() {
+            *self.last_import.borrow_mut() = Some((first.clone(), parent.map(str::to_string)));
+            self.search.set_text(""); // so the page list shows the new pages
+            self.open_page(first, true);
+            self.reload_list();
+            show_selected_row(&self.list);
+            self.text_view.grab_focus();
+        }
+        let place = match parent {
+            Some(p) => format!("under \"{}\"", p.replace('/', " › ")),
+            None => "at the top of the list".to_string(),
+        };
+        let summary = match made.len() {
+            0 => "Nothing was imported".to_string(),
+            1 => format!("Imported \"{}\" {place}", storage::page_title(&made[0])),
+            n => format!("Imported {n} files {place}"),
+        };
+        self.set_status(&summary);
+        if !notes.is_empty() {
+            const SHOWN: usize = 10;
+            let more = notes.len().saturating_sub(SHOWN);
+            notes.truncate(SHOWN);
+            if more > 0 {
+                notes.push(format!("…and {more} more."));
+            }
+            self.tell("Import .txt files", &format!("{summary}.\n\n{}", notes.join("\n")));
+        }
+    }
+
+    /// A small window with a message and an OK button.
+    fn tell(&self, title: &str, message: &str) {
+        let win = gtk::Window::builder()
+            .title(title)
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        col.append(&gtk::Label::builder().label(message).xalign(0.0).wrap(true).max_width_chars(50).build());
+        let ok = gtk::Button::builder().label("OK").halign(gtk::Align::End).build();
+        col.append(&ok);
+        win.set_child(Some(&col));
+        {
+            let win = win.clone();
+            ok.connect_clicked(move |_| win.close());
+        }
+        win.present();
+        ok.grab_focus();
     }
 
     /// The place in the text nearest to a click at (x, y), also when the click is

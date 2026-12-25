@@ -132,6 +132,7 @@ mod tests {
             ".trash", "Empty trash", "Spell check", "Add to dictionary", "Dark mode", "Check for updates",
             "Get test versions", "full screen", "maximized", "Donate", DONATE_URL,
             "Open file", "Open With", "Ctrl+double-click", "Alt+double-click", "left margin", "right margin", "hide its sub-pages", "Links always work", "Tabs", "Ctrl+W",
+            "Import .txt files", "Top of the list",
             "another program", "Keep my text", "Use the other text", "Not now", "Latin-1",
         ] {
             assert!(HELP_TEXT.contains(words), "HELP.md does not mention {words}");

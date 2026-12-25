@@ -285,6 +285,79 @@ impl Notebook {
     }
 }
 
+/// A page name made from the name of a file: `Soup ideas.txt` -> `Soup ideas`.
+/// Characters a page name can't have are swapped for similar ones.
+pub fn page_name_for_file(path: &Path) -> io::Result<String> {
+    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Only .txt is taken off, so "notes.md" stays "notes.md".
+    let stem = match file.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("txt") => stem,
+        _ => file.as_str(),
+    };
+    let swapped: String = stem
+        .chars()
+        .map(|c| match c {
+            '[' => '(',
+            ']' => ')',
+            '\\' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let mut name = swapped.trim().trim_start_matches(['.', ' ']).to_string();
+    // Leave room for a number such as " (2)" within the limit for page names.
+    while name.len() > 190 {
+        name.pop();
+    }
+    valid_page_name(&name)
+}
+
+/// A file that was imported as a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    /// The new page's id.
+    pub id: String,
+    /// True if the page is numbered, such as "List (2)", because "List" was taken.
+    pub numbered: bool,
+}
+
+impl Notebook {
+    /// Copies a text file into the notes folder as a new page under `parent`
+    /// (or at the top if `None`), named after the file.
+    ///
+    /// The file itself is not changed, and the copy is exact, so its encoding is kept.
+    /// An existing page is never replaced: if the name is taken, the new page gets a number.
+    pub fn import(&self, parent: Option<&str>, file: &Path) -> io::Result<Imported> {
+        if let Some(id) = textfile::page_id_in(&self.root, file) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("it is already your page \"{}\"", id.replace('/', " › ")),
+            ));
+        }
+        if let Some(p) = parent {
+            if !self.page_path(p).is_file() && !self.children_dir(p).is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("the page \"{}\" is no longer there", page_title(p)),
+                ));
+            }
+        }
+        let bytes = fs::read(file)?;
+        textfile::decode(&bytes)?; // refuses files that are not text
+        let base = page_name_for_file(file)?;
+        let mut name = base.clone();
+        let mut n = 2;
+        while self.find_child(parent, &name)?.is_some() {
+            name = format!("{base} ({n})");
+            n += 1;
+        }
+        let id = join_id(parent, &name);
+        self.make_folder_for(&id)?;
+        textfile::write_bytes(&self.page_path(&id), &bytes)?;
+        Ok(Imported { id, numbered: n > 2 })
+    }
+}
+
 /// The folder inside the notes folder where deleted pages go.
 pub const TRASH_DIR: &str = ".trash";
 
@@ -1096,6 +1169,103 @@ mod tests {
         nb.delete("Old").unwrap();
         assert_eq!(nb.pages().unwrap(), vec!["Home"]);
         assert!(nb.search("zebra").unwrap().is_empty());
+    }
+
+    // ---- Import .txt files ----
+
+    /// Makes a file outside the notes folder and returns its path.
+    fn outside(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn import_makes_a_page_named_after_the_file_under_the_chosen_heading() {
+        let (dir, nb) = notebook();
+        nb.write("Recipes", "Things to cook").unwrap();
+        nb.write("Recipes/Soups", "").unwrap();
+        let file = outside(&dir, "Tomato soup.txt", b"basil\n");
+        assert_eq!(nb.import(Some("Recipes"), &file).unwrap().id, "Recipes/Tomato soup");
+        assert_eq!(nb.import(Some("Recipes/Soups"), &file).unwrap().id, "Recipes/Soups/Tomato soup");
+        assert_eq!(nb.import(None, &file).unwrap().id, "Tomato soup");
+        assert_eq!(nb.read("Recipes/Tomato soup").unwrap(), "basil\n");
+        assert_eq!(
+            nb.pages().unwrap(),
+            vec!["Home", "Recipes", "Recipes/Soups", "Recipes/Soups/Tomato soup", "Recipes/Tomato soup", "Tomato soup"]
+        );
+        // The heading's own text and the original file are left as they were.
+        assert_eq!(nb.read("Recipes").unwrap(), "Things to cook");
+        assert_eq!(fs::read(&file).unwrap(), b"basil\n");
+    }
+
+    #[test]
+    fn import_never_replaces_a_page() {
+        let (dir, nb) = notebook();
+        nb.write("Recipes", "").unwrap();
+        nb.write("Recipes/list", "keep me").unwrap();
+        let file = outside(&dir, "List.txt", b"new");
+        let first = nb.import(Some("Recipes"), &file).unwrap();
+        assert_eq!(first, Imported { id: "Recipes/List (2)".into(), numbered: true });
+        assert_eq!(nb.import(Some("Recipes"), &file).unwrap().id, "Recipes/List (3)");
+        assert_eq!(nb.read("Recipes/list").unwrap(), "keep me");
+        assert!(!nb.import(None, &file).unwrap().numbered);
+    }
+
+    #[test]
+    fn import_copies_the_file_exactly() {
+        let (dir, nb) = notebook();
+        for (name, bytes) in [
+            ("latin.txt", &b"caf\xe9\r\n"[..]),
+            ("bom.txt", &b"\xEF\xBB\xBFhello"[..]),
+            ("empty.txt", &b""[..]),
+        ] {
+            let id = nb.import(None, &outside(&dir, name, bytes)).unwrap().id;
+            assert_eq!(fs::read(nb.page_path(&id)).unwrap(), bytes, "{name}");
+        }
+        assert_eq!(nb.read("latin").unwrap(), "caf\u{e9}\r\n");
+    }
+
+    #[test]
+    fn import_refuses_what_it_should_and_makes_no_page() {
+        let (dir, nb) = notebook();
+        let before = nb.pages().unwrap();
+        let picture = outside(&dir, "photo.txt", b"\x89PNG\0\0");
+        assert_eq!(nb.import(None, &picture).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(nb.import(None, &dir.path().join("missing.txt")).is_err());
+        let good = outside(&dir, "good.txt", b"x");
+        assert_eq!(nb.import(Some("Gone"), &good).unwrap_err().kind(), io::ErrorKind::NotFound);
+        let page = nb.page_path("Home");
+        assert_eq!(nb.import(None, &page).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(nb.pages().unwrap(), before);
+    }
+
+    #[test]
+    fn import_brings_back_a_page_from_the_trash() {
+        let (_dir, nb) = notebook();
+        nb.write("Old", "precious").unwrap();
+        let trash = nb.delete("Old").unwrap();
+        assert_eq!(nb.import(Some("Home"), &trash.join("Old.txt")).unwrap().id, "Home/Old");
+        assert_eq!(nb.read("Home/Old").unwrap(), "precious");
+    }
+
+    #[test]
+    fn file_names_become_page_names() {
+        for (file, page) in [
+            ("Soup ideas.txt", "Soup ideas"),
+            ("LOUD.TXT", "LOUD"),
+            ("plan.v2.txt", "plan.v2"),
+            ("notes.md", "notes.md"),
+            ("README", "README"),
+            ("list [old].txt", "list (old)"),
+            (".hidden.txt", "hidden"),
+            ("a\\b.txt", "a-b"),
+            ("café.txt", "café"),
+        ] {
+            assert_eq!(page_name_for_file(Path::new(file)).unwrap(), page, "{file}");
+        }
+        assert!(page_name_for_file(Path::new(".txt")).is_err());
+        assert!(page_name_for_file(Path::new(&format!("{}.txt", "é".repeat(120)))).unwrap().len() <= 190);
     }
 
     // ---- Step 2: search ----

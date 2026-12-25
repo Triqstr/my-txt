@@ -46,6 +46,20 @@ You can open and edit any text file on your computer, not just the pages in ~/My
 - In an opened file, a [[Name]] link opens Name.txt from the same folder, or else your page called Name. Add link, Rename page and Delete page work on pages in your notes folder only.
 - Back (Alt+Left) returns to the page or file you had open before.
 
+## Import .txt files as pages
+
+Import copies .txt files into your notes, each as a page under the heading (page) you choose. The name of the file becomes the name of the page: Tomato soup.txt becomes the page Tomato soup.
+
+- Click the Page button, then Import .txt files (or press Ctrl+I). You can also right-click the heading in the page list and choose it there; that heading is then already picked.
+- Pick the file. To import several at once, hold Ctrl and click each one, or press Ctrl+A for all of them. Then click Next.
+- Pick the page they go under. Type in the Find a page box to shorten the list. Top of the list puts them beside your top-level pages instead. If you import again straight away, the same heading is already picked. The line above the buttons shows where they will go.
+- Click Import. The first new page opens.
+- Your original files are not changed or moved. The pages are copies, so later changes to one don't change the other. To edit a file where it is instead, use Open file.
+- Import never replaces a page. If the name is already used there, the new page gets a number, such as List (2), and My TXT tells you.
+- A page name can't contain [ ] or \, or start with a dot, so those are changed: list [old].txt becomes list (old).
+- Pictures and other files that are not plain text are not imported, and My TXT tells you which.
+- Pages you deleted can be brought back this way too: in the file picker press Ctrl+H to see hidden folders, and look in MyTXT, then .trash.
+
 ## Selecting text with Ctrl and Alt
 
 Besides dragging with the mouse and Shift+click, you can select text with two clicks:
@@ -91,7 +105,7 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 
 ## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list. Empty trash is in the same menu.
+Use the Page button, or right-click a page in the list. Import .txt files and Empty trash are in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
@@ -137,6 +151,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 
 - F1: this help
 - Ctrl+O: open any .txt file
+- Ctrl+I: import .txt files as pages
 - Ctrl+W: close the opened file you are editing (its tab goes away; the file stays on your computer)
 - Ctrl+S: save now
 - Ctrl+L: add a link to a sub-page at the cursor

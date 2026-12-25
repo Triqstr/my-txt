@@ -68,6 +68,13 @@ opens as that page.
 Older Latin-1 files are saved back the same way, inside or outside `~/MyTXT`,
 so letters like é are kept.
 
+## Import .txt files as pages
+
+**Page → Import .txt files…** (Ctrl+I) copies one or more .txt files into your
+notes. You choose the page they go under, and each file's name becomes the
+name of its page. The original files are not changed, and an existing page is
+never replaced (a second `List` becomes `List (2)`).
+
 ## If another program changes the same page
 
 My TXT checks the file before every save. If another program changed it:
@@ -88,7 +95,8 @@ My TXT checks the file before every save. If another program changed it:
 
 Version 0.5: sub-pages, links, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
-an icon and menu entry, Check for updates, opening any .txt file, and
+an icon and menu entry, Check for updates, opening any .txt file,
+importing .txt files as pages, and
 Ctrl/Alt click selecting.
 
 My TXT is **alpha**. I have used it every day for my own notes since I made it
@@ -253,6 +261,7 @@ To try it without touching your real notes, point it at a scratch folder:
 
 - F1: Help
 - Ctrl+S: save now (pages also save by themselves about every 1.5 seconds while you type)
+- Ctrl+I: import .txt files as pages
 - Ctrl+L: add a link to a sub-page at the cursor
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
