@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My TXT</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <button id="to-pages" aria-label="All pages"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <h1 id="heading">My TXT</h1>
+  <button id="to-search" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
+  <button id="to-menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3.5"/></svg></button>
+</header>
+
+<main id="page" hidden>
+  <nav id="trail" aria-label="Pages above this one"></nav>
+  <div id="text"></div>
+  <section id="subs" hidden><h2>Sub-pages</h2><div id="subs-list"></div></section>
+</main>
+
+<section id="welcome" class="screen" hidden>
+  <img src="icon.png" alt="" width="96" height="96">
+  <h2>Read your My TXT notes</h2>
+  <p>Copy the <b>MyTXT</b> folder from your computer to this phone, for example into Documents. Then choose it here.</p>
+  <button id="welcome-choose" class="main">Choose the MyTXT folder</button>
+  <p class="quiet">This app only reads your notes. It can't change them, and it has no access to the internet.</p>
+  <div class="foot"><button data-go="help">Help</button><button data-do="donate"><span class="heart">♥</span> Donate</button></div>
+</section>
+
+<section id="pages" class="screen" hidden>
+  <div id="pages-list" class="list"></div>
+  <div class="foot"><button data-go="help">Help</button><button data-do="donate"><span class="heart">♥</span> Donate</button></div>
+</section>
+
+<section id="search" class="screen" hidden>
+  <input id="words" type="search" placeholder="Search all pages" aria-label="Search all pages" autocomplete="off" autocapitalize="off">
+  <div id="hits" class="list"></div>
+</section>
+
+<section id="bookmarks" class="screen" hidden>
+  <div id="bookmarks-list" class="list"></div>
+</section>
+
+<section id="help" class="screen prose" hidden>
+  <p>This app shows the notes you write with My TXT on your computer. It only reads them: nothing on this phone can change a note.</p>
+  <h2>Get your notes onto the phone</h2>
+  <p>Copy the whole <b>MyTXT</b> folder from your computer's home folder to the phone, for example into Documents. Then choose <b>⋮ → Choose notes folder</b> and pick that MyTXT folder.</p>
+  <p>To bring over newer notes, copy the folder again to the same place. My TXT looks for changes each time you open it. <b>⋮ → Read notes again</b> reads every page afresh.</p>
+  <p>My TXT keeps its own copy of what it last read, so your notes still show if the folder is missing.</p>
+  <h2>Move around</h2>
+  <ul>
+    <li><b>☰</b> lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.</li>
+    <li><span class="link">Blue words</span> are links. Tap one to open that page, or to go to that bookmark.</li>
+    <li><span class="link missing">Gray words</span> are links to a page or bookmark that isn't in the notes on this phone.</li>
+    <li><span class="mark">Orange words</span> are bookmarks. <b>⋮ → Bookmarks</b> lists them all.</li>
+    <li>The phone's <b>Back</b> button or gesture returns to where you were.</li>
+    <li>The names above the text are the pages this page is under. Its own sub-pages are listed below the text.</li>
+  </ul>
+  <h2>Search</h2>
+  <p>The magnifying glass finds words in all your pages, ignoring upper and lower case. Tap a result to go to the first place they appear on that page.</p>
+  <h2>Reading</h2>
+  <ul>
+    <li><b>⋮ → Bigger text</b> and <b>Smaller text</b> change the size of your notes.</li>
+    <li>Dark or light follows your phone's own setting.</li>
+    <li>Hold a finger on a word to select and copy text.</li>
+  </ul>
+  <h2>Support My TXT</h2>
+  <p>My TXT is free. If it is useful to you, you can buy me a coffee:</p>
+  <p><button data-do="donate" class="main"><span class="heart">♥</span> Donate</button></p>
+  <p class="quiet">https://ko-fi.com/futureflow</p>
+  <p class="quiet">My TXT for Android 0.1.0</p>
+</section>
+
+<div id="shade" hidden></div>
+<div id="menu" role="menu" hidden>
+  <button data-go="bookmarks">Bookmarks</button>
+  <button data-do="bigger">Bigger text</button>
+  <button data-do="smaller">Smaller text</button>
+  <button data-do="reload">Read notes again</button>
+  <button data-do="choose">Choose notes folder</button>
+  <button data-go="help">Help</button>
+  <button data-do="donate"><span class="heart">♥</span> Donate</button>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="notes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -175,6 +175,19 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Copy highlighted text: copies text as soon as you highlight it (see Copy text by highlighting it above). Off unless you turn it on.
 - Check for updates and Get test versions (see Updates below).
 
+## Read your notes on an Android phone
+
+There is a separate My TXT app for Android phones (Android 7 or newer). It shows your notes with working links and bookmarks. It only reads: nothing on the phone can change a note, and the app has no access to the internet.
+
+- Install it: open the my-txt-viewer .apk file on the phone. Android asks you to allow installing apps from the place you opened it in.
+- Get your notes onto the phone: copy the whole MyTXT folder from your home folder to the phone, for example into Documents. In the app, tap Choose the MyTXT folder and pick it.
+- Newer notes: copy the folder again to the same place. The app looks for changes each time you open it.
+- ☰ lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.
+- Tap a blue link to open its page or go to its bookmark. A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
+- The magnifying glass is Search, for words in all your pages.
+- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Read notes again reads every page afresh. Choose notes folder picks another folder. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser.
+- Dark or light follows the phone's own setting.
+
 ## Updates
 
 - Settings, then Check for updates, looks for a newer version on GitHub (https://github.com/Triqstr/my-txt/releases).

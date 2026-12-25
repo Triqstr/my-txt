@@ -1,0 +1,150 @@
+// Pages, links and bookmarks: the same rules as storage.rs and bookmarks.rs in the Linux app.
+// A page id is its path without .txt, such as "Recipes/Soups".
+"use strict";
+
+const Notes = (() => {
+  const lower = (s) => s.toLowerCase();
+  const title = (id) => id.slice(id.lastIndexOf("/") + 1);
+  const parent = (id) => (id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : null);
+  const childId = (parentId, name) => (parentId === null ? name : parentId + "/" + name);
+  const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+  /** The name trimmed, or null if it can't be the name of a page. */
+  function validPageName(name) {
+    name = name.trim();
+    if (!name || name.startsWith(".") || /[/\\\0\n[\]]/.test(name)) return null;
+    return new TextEncoder().encode(name).length > 200 ? null : name;
+  }
+
+  /** The bookmark name trimmed and without # in front, or null if it isn't one. */
+  function validBookmarkName(name) {
+    name = name.trim().replace(/^[# ]+/, "").trimEnd();
+    if (!name || /[{}[\]/\\\u0000-\u001f\u007f-\u009f]/.test(name)) return null;
+    return validPageName("#" + name) === null ? null : name;
+  }
+
+  /** Every [[Page name]] in a text, as {start, end, name}. A link fits on one line. */
+  function findLinks(text) {
+    const links = [];
+    let i = 0;
+    while ((i = text.indexOf("[[", i)) >= 0) {
+      const close = text.indexOf("]]", i + 2);
+      if (close < 0) break;
+      const inner = text.slice(i + 2, close);
+      const name = inner.includes("\n") ? null : validPageName(inner);
+      if (name === null) {
+        i += 1;
+      } else {
+        links.push({ start: i, end: close + 2, name });
+        i = close + 2;
+      }
+    }
+    return links;
+  }
+
+  /** Every {#Name} in a text, as {start, end, name}. One inside a link doesn't count. */
+  function findBookmarks(text) {
+    const marks = [];
+    if (!text.includes("{#")) return marks;
+    const links = findLinks(text);
+    const pattern = /\{#([^{}\n]*)\}/g;
+    let match;
+    while ((match = pattern.exec(text))) {
+      const start = match.index;
+      const name = validBookmarkName(match[1]);
+      if (name !== null && !links.some((l) => l.start <= start && start < l.end)) {
+        marks.push({ start, end: pattern.lastIndex, name });
+      }
+    }
+    return marks;
+  }
+
+  /** The bookmark a link stands for ("#Oven" -> "Oven"), or null for a link to a page. */
+  const linkedBookmark = (link) => (link.startsWith("#") ? link.replace(/^[# ]+/, "") : null);
+
+  /** All the pages of a notes folder. `list` holds {id, text} or {id, problem}. */
+  class Notebook {
+    constructor(list) {
+      this.byId = new Map(list.map((p) => [p.id, p]));
+      this.children = new Map();
+      for (const id of this.byId.keys()) {
+        const up = parent(id);
+        if (!this.children.has(up)) this.children.set(up, []);
+        this.children.get(up).push(id);
+      }
+      for (const ids of this.children.values()) {
+        ids.sort((a, b) => compare(lower(title(a)), lower(title(b))) || compare(a, b));
+      }
+      /** Every page id, each page followed by its sub-pages. */
+      this.ids = [];
+      const walk = (up) => {
+        for (const id of this.childrenOf(up)) {
+          this.ids.push(id);
+          walk(id);
+        }
+      };
+      walk(null);
+      /** Every bookmark, as {page, name, start}, in the order of the page list. */
+      this.bookmarks = this.ids.flatMap((page) =>
+        findBookmarks(this.text(page)).map((b) => ({ page, name: b.name, start: b.start })));
+    }
+
+    has(id) { return this.byId.has(id); }
+    text(id) { return this.byId.get(id)?.text ?? ""; }
+    problem(id) { return this.byId.get(id)?.problem ?? null; }
+    childrenOf(id) { return this.children.get(id) ?? []; }
+
+    findChild(up, name) {
+      return this.childrenOf(up).find((id) => lower(title(id)) === lower(name)) ?? null;
+    }
+
+    /** The page a link on page `from` opens: a sub-page, then a page beside it, then a top-level one. */
+    findPage(from, name) {
+      return this.findChild(from, name) ?? this.findChild(parent(from), name) ?? this.findChild(null, name);
+    }
+
+    /** The bookmark a link on page `from` goes to: on that page if it is there, else the first one. */
+    findBookmark(from, name) {
+      const same = this.bookmarks.filter((b) => lower(b.name) === lower(name));
+      return same.find((b) => b.page === from) ?? same[0] ?? null;
+    }
+
+    /**
+     * Where a link goes: {page, start}, or null if there is nothing there.
+     * `start` is the place of the bookmark in the page's text, null for a link to a page.
+     */
+    follow(from, link) {
+      const mark = linkedBookmark(link);
+      if (mark !== null) return this.findBookmark(from, mark);
+      const page = this.findPage(from, link);
+      return page === null ? null : { page, start: null };
+    }
+
+    /** Pages whose name or text holds the words, as {page, line, start} (start null: only the name). */
+    search(words) {
+      words = words.trim();
+      if (!words) return [];
+      const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+      const hits = [];
+      for (const page of this.ids) {
+        const text = this.text(page);
+        const match = pattern.exec(text);
+        if (match) {
+          const from = text.lastIndexOf("\n", match.index - 1) + 1;
+          const to = text.indexOf("\n", match.index);
+          // Start a little before the words, so they show even in a very long line.
+          const cut = Math.max(from, match.index - 40);
+          const line = (cut > from ? "…" : "") + text.slice(cut, to < 0 ? text.length : to).trim();
+          hits.push({ page, line: line.slice(0, 160), start: match.index, end: match.index + match[0].length });
+        } else if (pattern.test(title(page))) {
+          hits.push({ page, line: "", start: null, end: null });
+        }
+      }
+      return hits;
+    }
+  }
+
+  return { Notebook, findLinks, findBookmarks, linkedBookmark, title, parent };
+})();
+
+if (typeof module !== "undefined") module.exports = Notes;

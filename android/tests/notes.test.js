@@ -1,0 +1,70 @@
+// Links, bookmarks and search. Run with: node --test android/tests/
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const Notes = require("../assets/notes.js");
+
+const book = (pages) => new Notes.Notebook(Object.entries(pages).map(([id, text]) => ({ id, text })));
+
+test("links are found, and broken ones are ignored", () => {
+  assert.deepEqual(Notes.findLinks("Café [[Soups]] end"), [{ start: 5, end: 14, name: "Soups" }]);
+  assert.deepEqual(Notes.findLinks("[[]] [[a\nb]] [[.hidden]] [[a/b]] [[open"), []);
+  assert.deepEqual(Notes.findLinks("[[ Spaces ]][[Next]]").map((l) => l.name), ["Spaces", "Next"]);
+});
+
+test("bookmarks are found, and look-alikes are ignored", () => {
+  assert.deepEqual(Notes.findBookmarks("Café {#Oven times} bread"), [{ start: 5, end: 18, name: "Oven times" }]);
+  assert.deepEqual(Notes.findBookmarks("{#never closed {#Good}").map((b) => b.name), ["Good"]);
+  assert.deepEqual(Notes.findBookmarks("{#} {# } {#open\nclose} {name} {#a/b} [[{#in a link}]]"), []);
+});
+
+test("pages are listed like in the Linux app: by name, each followed by its sub-pages", () => {
+  const b = book({ "zebra": "", "Recipes/Soups/Tomato": "", "Recipes/Soups": "", "apple": "", "Recipes": "", "Recipes/bread": "" });
+  assert.deepEqual(b.ids, ["apple", "Recipes", "Recipes/bread", "Recipes/Soups", "Recipes/Soups/Tomato", "zebra"]);
+});
+
+test("a link opens a sub-page first, then a page beside it, then a top-level page", () => {
+  const b = book({ "Soups": "", "Recipes": "", "Recipes/Soups": "", "Recipes/Bread": "", "Recipes/Soups/Tomato": "", "Home": "" });
+  assert.equal(b.follow("Recipes", "soups").page, "Recipes/Soups");
+  assert.equal(b.follow("Recipes/Bread", "Soups").page, "Recipes/Soups");
+  assert.equal(b.follow("Home", "Soups").page, "Soups");
+  assert.equal(b.follow("Recipes/Soups/Tomato", "Home").page, "Home");
+  assert.equal(b.follow("Home", "Tomato"), null);
+});
+
+test("a bookmark link works from any page and prefers its own page", () => {
+  const b = book({ "A": "{#Top}", "B": "x {#Top}", "C": "", "Recipes": "", "Recipes/Soups": "Intro\n{#Blend it}" });
+  assert.deepEqual(b.follow("C", "#blend IT"), { page: "Recipes/Soups", name: "Blend it", start: 6 });
+  assert.equal(b.follow("B", "#Top").page, "B");
+  assert.equal(b.follow("C", "#Top").page, "A");
+  assert.equal(b.follow("C", "#Missing"), null);
+});
+
+test("search finds words in text and names, whatever their case", () => {
+  const b = book({ "Home": "one\nCafé AU lait here\nthree", "Lait": "", "Other": "a+b" });
+  assert.deepEqual(b.search("au LAIT").map((h) => [h.page, h.line]), [["Home", "Café AU lait here"]]);
+  assert.deepEqual(b.search("lait").map((h) => h.page), ["Home", "Lait"]);
+  assert.deepEqual(b.search("a+b").map((h) => h.page), ["Other"]);
+  assert.deepEqual(b.search("  "), []);
+});
+
+test("a page that can't be read doesn't stop the others", () => {
+  const b = new Notes.Notebook([{ id: "Broken", problem: "This is not a plain text file." }, { id: "Good", text: "{#Here}" }]);
+  assert.equal(b.problem("Broken"), "This is not a plain text file.");
+  assert.deepEqual(b.bookmarks.map((x) => x.page), ["Good"]);
+});
+
+test("the help describes everything in the menu, here and in HELP.md", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../assets/index.html"), "utf8");
+  const phoneHelp = html.slice(html.indexOf('<section id="help"'), html.indexOf('<div id="shade"'));
+  const helpFile = fs.readFileSync(path.join(__dirname, "../../HELP.md"), "utf8");
+  const menu = html.slice(html.indexOf('<div id="menu"'), html.indexOf('<div id="toast"'));
+  const names = [...menu.matchAll(/<button data-[^>]*>(?:<span.*?<\/span> )?([^<]+)</g)].map((m) => m[1]).filter((n) => n !== "Help");
+  assert.equal(names.length, 6);
+  const phonePart = helpFile.slice(helpFile.indexOf("## Read your notes on an Android phone"));
+  for (const name of [...names, "ko-fi.com/futureflow"]) {
+    assert.ok(phoneHelp.includes(name), `the phone's help does not mention ${name}`);
+    assert.ok(helpFile.includes("## Read your notes on an Android phone") && phonePart.includes(name) || name.startsWith("ko-fi"), `HELP.md does not mention ${name}`);
+  }
+});

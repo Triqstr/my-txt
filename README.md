@@ -92,6 +92,26 @@ front of, such as `{#Oven times}`, and links to it become `[[#Oven times]]`.
 Import documents that link to each other together, so those links work too.
 Pictures, comments and formatting are left out.
 
+## Read your notes on an Android phone
+
+`android/` holds a separate app, the My TXT viewer. It shows your notes on an Android
+phone (Android 7 or newer), with working `[[links]]` and `{#bookmarks}`, search and dark mode.
+It only reads, and it asks for no permissions, not even internet. Copy your
+`MyTXT` folder to the phone, then choose it in the app.
+
+To build it on Debian or Ubuntu, without Android Studio:
+
+    sudo apt install default-jdk-headless aapt dalvik-exchange zipalign apksigner android-sdk-platform-23
+    android/build.sh    # makes android/build/my-txt-viewer-<version>.apk
+
+To test it on the computer:
+
+    sudo apt install nodejs default-jdk-headless libandroid-json-java
+    android/test.sh
+
+Android installs an update only if it is signed with the same key as the app already
+on the phone. `android/build.sh` says how to give it that key. Never commit the key.
+
 ## If another program changes the same page
 
 My TXT checks the file before every save. If another program changed it:
