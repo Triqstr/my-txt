@@ -27,10 +27,12 @@ pub struct Word {
 ///
 /// A word is letters, with ' or ’ allowed between letters ("don't").
 /// Words with digits or underscores (like "abc123"), web addresses, and
-/// anything inside a [[link]] are skipped.
+/// anything inside a [[link]] or a {#bookmark} are skipped.
 pub fn words(text: &str) -> Vec<Word> {
     let chars: Vec<char> = text.chars().collect();
-    let skip: Vec<(usize, usize)> = crate::storage::find_links(text).iter().map(|l| (l.start, l.end)).collect();
+    let links = crate::storage::find_links(text).into_iter().map(|l| (l.start, l.end));
+    let marks = crate::bookmarks::find(text).into_iter().map(|b| (b.start, b.end));
+    let skip: Vec<(usize, usize)> = links.chain(marks).collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -245,6 +247,12 @@ mod tests {
 
     fn texts(ws: &[Word]) -> Vec<&str> {
         ws.iter().map(|w| w.text.as_str()).collect()
+    }
+
+    #[test]
+    fn bookmark_names_are_not_checked() {
+        let found: Vec<String> = words("see {#Zzyzx recipie} here").into_iter().map(|w| w.text).collect();
+        assert_eq!(found, ["see", "here"]);
     }
 
     #[test]

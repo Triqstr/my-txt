@@ -11,7 +11,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
 
 ## The window
 
-- Toolbar along the top: Back, New page (+), Open file, Add link, Page menu, then on the right Search, Save, Donate, Help and Settings.
+- Toolbar along the top: Back, New page (+), Open file, Add link, Bookmark menu, Page menu, then on the right Search, Save, Donate, Help and Settings.
 - Page list on the left: all your pages, with sub-pages indented under their page. Click a page to open it.
 - The text of the open page on the right.
 - A message line along the bottom.
@@ -89,6 +89,20 @@ My TXT can copy text as soon as you highlight it, so you don't need Ctrl+C. This
 - Click a link to open that page. My TXT looks for, in order: a sub-page of this page with that name, a page beside this one, a top-level page. If none exists, it makes a new sub-page.
 - Back (Alt+Left) returns to the page you came from. It remembers the last 50 pages.
 
+## Bookmarks
+
+A bookmark marks one place in a page, so a link can take you straight to that place instead of to the top of the page. You can link to it from any page.
+
+- Place a bookmark: click the place in the text, choose Bookmark, then Place a bookmark here (Ctrl+B), type a name, and press Enter. If you highlight some text first, such as a heading, it is suggested as the name and the bookmark goes in front of it.
+- Link to it: click where the link should go, on the same page or any other page, choose Bookmark, then Link to a bookmark (Ctrl+K). Pick the bookmark from the list, which shows all your pages' bookmarks. You can type part of its name, or of its page's name, to find it.
+- Click the link to go there. The page opens at the bookmark, with the cursor just after it. Back (Alt+Left) returns to the page you came from. If the bookmark is on the page you are already on, the page only scrolls, so Back does not undo that jump.
+- In the text, a bookmark is written {#Name} (shown in orange) and a link to it [[#Name]] (shown in blue). You can type them yourself too.
+- Every bookmark needs its own name. Upper and lower case count as the same. A name can't contain { } [ ] / or \. If you type the same name in two places by hand, a link goes to the one on its own page, or else to the first one in the page list.
+- Links keep working when you rename the page, or cut the bookmark and paste it into another page.
+- Rename a bookmark: change its name in the text, then change it in the links to it as well. Search (Ctrl+F) for #Name to find them.
+- Remove a bookmark: delete {#Name} from the text. Clicking a link to it then says there is no such bookmark.
+- Bookmarks work in the pages in your notes folder. A file you opened from another folder can link to them, but to be linked to from your pages it has to be imported first (Ctrl+I).
+
 ## Saving
 
 - Pages save by themselves about 1.5 seconds after you start typing, and again about every 1.5 seconds while you keep typing.
@@ -127,7 +141,7 @@ Use the Page button, or right-click a page in the list. Import .txt files and Em
 - Misspelled words get a red wavy underline.
 - Right-click an underlined word to pick a suggestion, or choose Add to dictionary.
 - Your added words are kept in ~/.config/my-txt/words.txt, one word per line, which you can edit.
-- Words inside [[links]], web addresses and words with numbers are not checked.
+- Words inside [[links]] and {#bookmarks}, web addresses and words with numbers are not checked.
 - Settings has a Spell check switch and a Spelling language list. My TXT uses the same Hunspell dictionaries as LibreOffice and Firefox. To add a language, install its package, for example: sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
 
 ## Settings
@@ -167,6 +181,8 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Ctrl+W: close the opened file you are editing (its tab goes away; the file stays on your computer)
 - Ctrl+S: save now
 - Ctrl+L: add a link to a sub-page at the cursor
+- Ctrl+B: place a bookmark at the cursor
+- Ctrl+K: link to a bookmark
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
 - Alt+Left: go back to the previous page

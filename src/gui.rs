@@ -12,6 +12,7 @@ use gtk::pango;
 use gtk::prelude::*;
 
 use crate::autocopy;
+use crate::bookmarks;
 use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
@@ -55,6 +56,8 @@ struct Ui {
     text_view: gtk::TextView,
     buffer: gtk::TextBuffer,
     link_tag: gtk::TextTag,
+    /// Colour for bookmarks, written {#Name}.
+    bookmark_tag: gtk::TextTag,
     /// Red wavy underline for misspelled words.
     spell_tag: gtk::TextTag,
     /// The loaded dictionary, when spell check is on and one is installed.
@@ -166,7 +169,7 @@ fn build_window(app: &gtk::Application) {
         .build();
 
     // ---- Toolbar ----
-    // Left: Back, New page, Open file, Add link, Page.   Right: Search, Save, Donate, Help, Settings.
+    // Left: Back, New page, Open file, Add link, Bookmark, Page.   Right: Search, Save, Donate, Help, Settings.
     // It sits inside the window (not in the title bar), so it stays visible in full screen
     // and the desktop's own title bar shows the page name.
     let toolbar = gtk::Box::builder()
@@ -195,6 +198,10 @@ fn build_window(app: &gtk::Application) {
     let link_button = gtk::MenuButton::builder()
         .label("Add link")
         .tooltip_text("Add a link to a sub-page (Ctrl+L)")
+        .build();
+    let bookmark_button = gtk::MenuButton::builder()
+        .label("Bookmark")
+        .tooltip_text("Mark a place in this page (Ctrl+B), or link to a marked place (Ctrl+K)")
         .build();
     let open_button = gtk::Button::builder()
         .icon_name("document-open-symbolic")
@@ -235,6 +242,7 @@ fn build_window(app: &gtk::Application) {
         new_button.upcast_ref(),
         open_button.upcast_ref(),
         link_button.upcast_ref(),
+        bookmark_button.upcast_ref(),
         page_button.upcast_ref(),
         spacer.upcast_ref(),
         search.upcast_ref(),
@@ -263,6 +271,10 @@ fn build_window(app: &gtk::Application) {
     page_menu.append_section(None, &trash_section);
     page_button.set_menu_model(Some(&page_menu));
     link_button.set_popover(Some(&link_popover));
+    let bookmark_menu = gio::Menu::new();
+    bookmark_menu.append(Some("Place a bookmark here…"), Some("win.place-bookmark"));
+    bookmark_menu.append(Some("Link to a bookmark…"), Some("win.link-bookmark"));
+    bookmark_button.set_menu_model(Some(&bookmark_menu));
 
     // ---- Left: list of pages ----
     let list = gtk::ListBox::new();
@@ -293,6 +305,9 @@ fn build_window(app: &gtk::Application) {
         .underline(pango::Underline::Single)
         .build();
     buffer.tag_table().add(&link_tag);
+    // An orange that can be read on both the light and the dark background.
+    let bookmark_tag = gtk::TextTag::builder().name("bookmark").foreground("#d9660a").weight(700).build();
+    buffer.tag_table().add(&bookmark_tag);
     let spell_tag = gtk::TextTag::builder()
         .name("misspelled")
         .underline(pango::Underline::Error)
@@ -352,6 +367,7 @@ fn build_window(app: &gtk::Application) {
         text_view: text_view.clone(),
         buffer: buffer.clone(),
         link_tag,
+        bookmark_tag,
         spell_tag,
         speller: RefCell::new(None),
         conflict_open: Cell::new(false),
@@ -708,6 +724,14 @@ fn build_window(app: &gtk::Application) {
     {
         let link_button = link_button.clone();
         add_action("add-link", &["<Control>l"], Box::new(move || link_button.popup()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("place-bookmark", &["<Control>b"], Box::new(move || ui.ask_place_bookmark()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("link-bookmark", &["<Control>k"], Box::new(move || ui.ask_link_bookmark()));
     }
     {
         let ui = ui.clone();
@@ -1803,15 +1827,21 @@ impl Ui {
         self.check_spelling();
     }
 
-    /// Colours every [[link]] in the editor.
+    /// Colours every [[link]] and {#bookmark} in the editor.
     fn highlight_links(&self) {
         let (start, end) = self.buffer.bounds();
         self.buffer.remove_tag(&self.link_tag, &start, &end);
+        self.buffer.remove_tag(&self.bookmark_tag, &start, &end);
         let text = self.buffer.text(&start, &end, false);
         for link in storage::find_links(&text) {
             let a = self.buffer.iter_at_offset(link.start as i32);
             let b = self.buffer.iter_at_offset(link.end as i32);
             self.buffer.apply_tag(&self.link_tag, &a, &b);
+        }
+        for mark in bookmarks::find(&text) {
+            let a = self.buffer.iter_at_offset(mark.start as i32);
+            let b = self.buffer.iter_at_offset(mark.end as i32);
+            self.buffer.apply_tag(&self.bookmark_tag, &a, &b);
         }
     }
 
@@ -1830,12 +1860,293 @@ impl Ui {
             .map(|l| l.name)
     }
 
+    /// The whole text in the editor and the page it belongs to, for placing something in it.
+    /// `None` (with a message) if this text can't be changed.
+    fn page_to_edit(&self) -> Option<String> {
+        let id = self.state.borrow().current.clone();
+        if id.is_none() {
+            self.set_status("Open a page first");
+        } else if !self.text_view.is_editable() {
+            self.set_status("This file is read-only");
+            return None;
+        }
+        id
+    }
+
+    /// Puts text at `pos`, or just after the link or bookmark that `pos` is inside.
+    fn insert_whole(&self, pos: i32, new: &str) {
+        let at = bookmarks::insert_position(&self.editor_text(), pos.max(0) as usize);
+        let mut iter = self.buffer.iter_at_offset(at as i32);
+        self.buffer.begin_user_action();
+        self.buffer.insert(&mut iter, new);
+        self.buffer.end_user_action();
+        self.buffer.place_cursor(&iter);
+        self.text_view.grab_focus();
+    }
+
+    /// "Place a bookmark here…" (Ctrl+B): asks for its name.
+    fn ask_place_bookmark(self: &Rc<Self>) {
+        let Some(page) = self.page_to_edit() else { return };
+        if textfile::is_external(&page) {
+            self.set_status("Bookmarks work in pages in your notes folder. Import this file as a page (Ctrl+I) to put one in it.");
+            return;
+        }
+        // The bookmark goes at the cursor, or in front of the highlighted text.
+        let (pos, name) = match self.buffer.selection_bounds() {
+            Some((a, b)) => (a.offset(), bookmarks::suggested_name(&self.buffer.text(&a, &b, false))),
+            None => (self.buffer.cursor_position(), String::new()),
+        };
+        self.ask_bookmark_name(page, pos, "Name for the bookmark at the cursor:", &name);
+    }
+
+    fn ask_bookmark_name(self: &Rc<Self>, page: String, pos: i32, message: &str, name: &str) {
+        let ui = self.clone();
+        self.ask("Place a bookmark", message, Some(name), "Place", false, move |wanted| {
+            if let Err(e) = ui.place_bookmark(&page, pos, &wanted) {
+                // Ask again, so the name can be corrected.
+                ui.ask_bookmark_name(page.clone(), pos, &format!("{e}.\n\nName for the bookmark at the cursor:"), &wanted);
+            }
+        });
+    }
+
+    fn place_bookmark(self: &Rc<Self>, page: &str, pos: i32, wanted: &str) -> std::io::Result<()> {
+        let name = bookmarks::valid_name(wanted)?;
+        // Save first, so a bookmark typed a moment ago is found too.
+        if !self.save() || self.state.borrow().current.as_deref() != Some(page) {
+            return Ok(()); // the reason is already on the message line
+        }
+        // One name, one place: otherwise a link wouldn't know where to go.
+        if let Some(taken) = self.state.borrow().notebook.find_bookmark(page, &name)? {
+            return Err(std::io::Error::other(format!(
+                "There is already a bookmark called \"{}\", on the page \"{}\"",
+                taken.bookmark.name,
+                taken.page.replace('/', " › ")
+            )));
+        }
+        self.insert_whole(pos, &bookmarks::marker_text(&name));
+        if self.save() {
+            self.set_status(&format!("Placed the bookmark \"{name}\". To link to it from any page: Bookmark, then Link to a bookmark (Ctrl+K)."));
+        }
+        Ok(())
+    }
+
+    /// "Link to a bookmark…" (Ctrl+K): pick one from all pages; a link to it goes at the cursor.
+    fn ask_link_bookmark(self: &Rc<Self>) {
+        let Some(from) = self.page_to_edit() else { return };
+        if !self.save() {
+            return;
+        }
+        let places = match self.state.borrow().notebook.bookmarks() {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status(&format!("Can't read the notes folder: {e}"));
+                return;
+            }
+        };
+        if places.is_empty() {
+            self.tell(
+                "Link to a bookmark",
+                "There are no bookmarks yet.\n\nClick the place in a page you want to link to, then choose Bookmark, Place a bookmark here (Ctrl+B).",
+            );
+            return;
+        }
+        let win = gtk::Window::builder()
+            .title("Link to a bookmark")
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(420)
+            .default_height(420)
+            .build();
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        col.append(&gtk::Label::builder().label("Which bookmark should the link go to?").xalign(0.0).build());
+        let find = gtk::SearchEntry::builder().placeholder_text("Find a bookmark or page").build();
+        col.append(&find);
+
+        // One row for each bookmark, in the same order as `places`.
+        let list = gtk::ListBox::new();
+        list.set_activate_on_single_click(false);
+        for place in &places {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            row.set_margin_top(4);
+            row.set_margin_bottom(4);
+            row.set_margin_start(6);
+            let name = gtk::Label::builder()
+                .label(place.bookmark.name.as_str())
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .build();
+            name.add_css_class("heading");
+            row.append(&name);
+            let page = gtk::Label::builder()
+                .label(format!("on {}", place.page.replace('/', " › ")))
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::Start)
+                .build();
+            page.add_css_class("dim-label");
+            row.append(&page);
+            list.append(&gtk::ListBoxRow::builder().child(&row).build());
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .has_frame(true)
+            .build();
+        col.append(&scroll);
+        let cancel = gtk::Button::with_label("Cancel");
+        let ok = gtk::Button::with_label("Add link");
+        ok.add_css_class("suggested-action");
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&cancel);
+        buttons.append(&ok);
+        col.append(&buttons);
+        win.set_child(Some(&col));
+        {
+            let ok = ok.clone();
+            list.connect_row_selected(move |_, row| ok.set_sensitive(row.is_some()));
+        }
+        list.select_row(list.row_at_index(0).as_ref());
+
+        // Typing in the find box leaves only the matching bookmarks, with the first one picked.
+        let texts: Rc<Vec<String>> = Rc::new(
+            places.iter().map(|p| format!("{}\n{}", p.bookmark.name, p.page.replace('/', " › ")).to_lowercase()).collect(),
+        );
+        {
+            let (find, texts) = (find.clone(), texts.clone());
+            list.set_filter_func(move |row| {
+                let words = find.text().trim().to_lowercase();
+                texts.get(row.index() as usize).is_some_and(|t| t.contains(&words))
+            });
+        }
+        {
+            let list = list.clone();
+            find.connect_changed(move |find| {
+                list.invalidate_filter();
+                let words = find.text().trim().to_lowercase();
+                let first = texts.iter().position(|t| t.contains(&words));
+                list.select_row(first.and_then(|i| list.row_at_index(i as i32)).as_ref());
+            });
+        }
+
+        // Add link button, Enter in the find box, or double-click (or Enter) on a bookmark.
+        let pos = self.buffer.cursor_position();
+        let go = {
+            let (ui, win, list) = (self.clone(), win.clone(), list.clone());
+            move || {
+                let Some(place) = list.selected_row().and_then(|r| places.get(r.index() as usize)) else { return };
+                win.close();
+                ui.link_to_bookmark(&from, pos, place);
+            }
+        };
+        {
+            let go = go.clone();
+            ok.connect_clicked(move |_| go());
+        }
+        {
+            let go = go.clone();
+            find.connect_activate(move |_| go());
+        }
+        list.connect_row_activated(move |_, _| go());
+        {
+            let win = win.clone();
+            cancel.connect_clicked(move |_| win.close());
+        }
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+        find.grab_focus();
+    }
+
+    /// Puts a link to `place` in the page `from`.
+    fn link_to_bookmark(self: &Rc<Self>, from: &str, pos: i32, place: &bookmarks::Place) {
+        if self.state.borrow().current.as_deref() != Some(from) {
+            return;
+        }
+        let name = &place.bookmark.name;
+        // If the same name was typed in two places, the link could go to the other one.
+        let goes_to = self.state.borrow().notebook.find_bookmark(from, name).ok().flatten();
+        if goes_to.is_some_and(|p| p.page != place.page || p.bookmark.start != place.bookmark.start) {
+            self.tell(
+                "Link to a bookmark",
+                &format!("There is more than one bookmark called \"{name}\", so a link would go to a different one. Give one of them another name first."),
+            );
+            return;
+        }
+        self.insert_whole(pos, &storage::link_text(&bookmarks::link_name(name)));
+        if self.save() {
+            self.set_status(&format!("Linked to the bookmark \"{name}\" on \"{}\"", place.page.replace('/', " › ")));
+        }
+    }
+
+    /// Opens the page a bookmark is on and shows that place.
+    fn go_to_bookmark(self: &Rc<Self>, from: &str, name: &str) {
+        // A bookmark typed in this text comes first (this also covers opened files).
+        let here = bookmarks::find_named(&self.editor_text(), name);
+        if here.is_none() {
+            let found = self.state.borrow().notebook.find_bookmark(from, name);
+            match found {
+                Ok(Some(place)) => {
+                    self.open_page(&place.page, true);
+                    if self.state.borrow().current.as_deref() != Some(place.page.as_str()) {
+                        return; // the reason is already on the message line
+                    }
+                    self.focus_branch(&place.page);
+                }
+                Ok(None) => {
+                    self.set_status(&format!("There is no bookmark called \"{name}\". It may have been deleted or renamed."));
+                    return;
+                }
+                Err(e) => {
+                    self.set_status(&format!("Can't read the notes folder: {e}"));
+                    return;
+                }
+            }
+        }
+        let Some(mark) = here.or_else(|| bookmarks::find_named(&self.editor_text(), name)) else { return };
+        self.buffer.place_cursor(&self.buffer.iter_at_offset(mark.end as i32));
+        self.mark_active.set(false);
+        self.text_view.grab_focus();
+        self.set_status(&format!("Bookmark \"{}\"", mark.name));
+        // Near the top of the window, once the page has been laid out.
+        let view = self.text_view.clone();
+        let cursor = self.buffer.get_insert();
+        glib::idle_add_local_once(move || view.scroll_to_mark(&cursor, 0.0, true, 0.0, 0.1));
+    }
+
     /// Opens the page a link points to, creating it as a sub-page if it doesn't exist yet.
     fn follow_link(self: &Rc<Self>, name: &str) {
         let Some(from) = self.state.borrow().current.clone() else { return };
         // Save first, so the link itself is on disk before we leave the page.
         if !self.save() {
             return;
+        }
+        if let Some(bookmark) = bookmarks::linked_bookmark(name) {
+            // A page whose own name starts with # keeps its links.
+            let page = self.state.borrow().notebook.resolve_link(&from, name);
+            if !matches!(page, Ok((_, true))) {
+                self.go_to_bookmark(&from, bookmark);
+                return;
+            }
         }
         if textfile::is_external(&from) {
             // In a file from outside the notes folder, [[Name]] opens Name.txt beside it,
@@ -1887,6 +2198,17 @@ impl Ui {
             ));
         }
         let (id, exists) = self.state.borrow().notebook.resolve_link(&current, &name)?;
+        if let (false, Some(bookmark)) = (exists, bookmarks::linked_bookmark(&name)) {
+            // "#Name" means a bookmark, so don't make a page called that.
+            self.save();
+            let Some(place) = self.state.borrow().notebook.find_bookmark(&current, bookmark)? else {
+                return Err(std::io::Error::other(format!("There is no bookmark called \"{bookmark}\"")));
+            };
+            let link = bookmarks::link_name(&place.bookmark.name);
+            self.buffer.insert_at_cursor(&storage::link_text(&link));
+            self.save();
+            return Ok(format!("Linked to the bookmark \"{}\"", place.bookmark.name));
+        }
         if !exists {
             self.state.borrow().notebook.create(Some(&current), &name)?;
         }

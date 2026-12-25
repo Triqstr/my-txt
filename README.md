@@ -30,6 +30,17 @@ A link to another page is written in the text as `[[Page name]]`.
 Clicking a link opens a sub-page with that name, or else a page beside
 this one, or else a top-level page. If none exists, it makes a new sub-page.
 
+## Bookmarks
+
+A bookmark marks a place inside a page, and you can link to it from any page:
+
+- **Bookmark → Place a bookmark here…** (Ctrl+B) puts `{#Name}` at the cursor.
+- **Bookmark → Link to a bookmark…** (Ctrl+K) lists the bookmarks in all your
+  pages and puts a link to the one you pick, `[[#Name]]`, at the cursor.
+
+Clicking the link opens the page at that place. The link still works after the
+page is renamed, or after the bookmark is moved to another page.
+
 ## Rename and delete pages
 
 Use the **Page** button, or right-click a page in the list:
@@ -55,7 +66,7 @@ install their package, for example:
 
     sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
 
-Words inside `[[links]]`, web addresses, and words with numbers are not checked.
+Words inside `[[links]]` and `{#bookmarks}`, web addresses, and words with numbers are not checked.
 
 ## Open other .txt files
 
@@ -98,7 +109,7 @@ page is copied as soon as you let go, without Ctrl+C. It is off to begin with.
 
 ## Project status
 
-Version 0.5: sub-pages, links, autosave, search, Back, Settings
+Version 0.5: sub-pages, links, bookmarks, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file,
 importing .txt files as pages,
@@ -268,6 +279,8 @@ To try it without touching your real notes, point it at a scratch folder:
 - Ctrl+S: save now (pages also save by themselves about every 1.5 seconds while you type)
 - Ctrl+I: import .txt files as pages
 - Ctrl+L: add a link to a sub-page at the cursor
+- Ctrl+B: place a bookmark at the cursor
+- Ctrl+K: link to a bookmark
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
 - Alt+Left: go back to the previous page
