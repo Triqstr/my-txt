@@ -133,7 +133,7 @@ mod tests {
             "Get test versions", "full screen", "maximized", "Donate", DONATE_URL,
             "Open file", "Open With", "Ctrl+double-click", "Alt+double-click", "left margin", "right margin", "hide its sub-pages", "Links always work", "Tabs", "Ctrl+W",
             "Place a bookmark here", "Link to a bookmark", "{#Name}", "[[#Name]]",
-            "Import .txt files", "Top of the list", "Copy highlighted text",
+            "Import files", "Import .txt files", "Top of the list", "Google Docs", ".docx", "Import copies .txt files and Word documents", "Copy highlighted text",
             "another program", "Keep my text", "Use the other text", "Not now", "Latin-1",
         ] {
             assert!(HELP_TEXT.contains(words), "HELP.md does not mention {words}");

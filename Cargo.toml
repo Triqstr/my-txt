@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.5.8"
+version = "0.5.10"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"
@@ -16,6 +16,9 @@ gui = ["dep:gtk4"]
 gtk4 = { version = "0.11", optional = true }
 serde_json = "1"
 spellbook = "0.4"
+# Reading Word documents (.docx): a .docx is a .zip holding XML files.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+roxmltree = "0.21"
 
 [dev-dependencies]
 tempfile = "3"
@@ -31,6 +34,7 @@ extended-description = """\
 My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
 can have sub-pages, linked with [[Page name]]. It has bookmarks you can \
 link to from any page, search, autosave, \
+import of Word documents, \
 font and size choices, dark mode, and an update checker."""
 # $auto adds the libraries the program uses (GTK 4).
 # curl and pkexec are used by "Check for updates".

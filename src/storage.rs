@@ -78,7 +78,7 @@ pub fn depth(id: &str) -> usize {
     id.matches('/').count()
 }
 
-fn join_id(parent: Option<&str>, name: &str) -> String {
+pub fn join_id(parent: Option<&str>, name: &str) -> String {
     match parent {
         Some(p) => format!("{p}/{name}"),
         None => name.to_string(),
@@ -172,7 +172,7 @@ impl Notebook {
 
     /// Finds a page called `name` directly under `parent`, ignoring upper/lower case.
     /// Returns its real id.
-    fn find_child(&self, parent: Option<&str>, name: &str) -> io::Result<Option<String>> {
+    pub fn find_child(&self, parent: Option<&str>, name: &str) -> io::Result<Option<String>> {
         let dir = match parent {
             Some(p) => self.children_dir(p),
             None => self.root.clone(),
@@ -222,7 +222,7 @@ impl Notebook {
         textfile::save_checked(&self.page_path(id), text, encoding, known)
     }
 
-    fn make_folder_for(&self, id: &str) -> io::Result<()> {
+    pub fn make_folder_for(&self, id: &str) -> io::Result<()> {
         match self.page_path(id).parent() {
             Some(dir) => fs::create_dir_all(dir),
             None => Ok(()),
@@ -287,11 +287,13 @@ impl Notebook {
 
 /// A page name made from the name of a file: `Soup ideas.txt` -> `Soup ideas`.
 /// Characters a page name can't have are swapped for similar ones.
-pub fn page_name_for_file(path: &Path) -> io::Result<String> {
+/// `document` says that it is a Word document, so `.docx` is taken off too.
+pub fn page_name_for_file(path: &Path, document: bool) -> io::Result<String> {
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    // Only .txt is taken off, so "notes.md" stays "notes.md".
+    // No other ending is taken off, so "notes.md" stays "notes.md".
     let stem = match file.rsplit_once('.') {
         Some((stem, ext)) if ext.eq_ignore_ascii_case("txt") => stem,
+        Some((stem, ext)) if document && ["docx", "docm", "dotx"].contains(&ext.to_lowercase().as_str()) => stem,
         _ => file.as_str(),
     };
     let swapped: String = stem
@@ -310,52 +312,6 @@ pub fn page_name_for_file(path: &Path) -> io::Result<String> {
         name.pop();
     }
     valid_page_name(&name)
-}
-
-/// A file that was imported as a page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Imported {
-    /// The new page's id.
-    pub id: String,
-    /// True if the page is numbered, such as "List (2)", because "List" was taken.
-    pub numbered: bool,
-}
-
-impl Notebook {
-    /// Copies a text file into the notes folder as a new page under `parent`
-    /// (or at the top if `None`), named after the file.
-    ///
-    /// The file itself is not changed, and the copy is exact, so its encoding is kept.
-    /// An existing page is never replaced: if the name is taken, the new page gets a number.
-    pub fn import(&self, parent: Option<&str>, file: &Path) -> io::Result<Imported> {
-        if let Some(id) = textfile::page_id_in(&self.root, file) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("it is already your page \"{}\"", id.replace('/', " › ")),
-            ));
-        }
-        if let Some(p) = parent {
-            if !self.page_path(p).is_file() && !self.children_dir(p).is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("the page \"{}\" is no longer there", page_title(p)),
-                ));
-            }
-        }
-        let bytes = fs::read(file)?;
-        textfile::decode(&bytes)?; // refuses files that are not text
-        let base = page_name_for_file(file)?;
-        let mut name = base.clone();
-        let mut n = 2;
-        while self.find_child(parent, &name)?.is_some() {
-            name = format!("{base} ({n})");
-            n += 1;
-        }
-        let id = join_id(parent, &name);
-        self.make_folder_for(&id)?;
-        textfile::write_bytes(&self.page_path(&id), &bytes)?;
-        Ok(Imported { id, numbered: n > 2 })
-    }
 }
 
 /// The folder inside the notes folder where deleted pages go.
@@ -684,6 +640,7 @@ pub fn valid_page_name(name: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::Imported;
 
     fn notebook() -> (tempfile::TempDir, Notebook) {
         let dir = tempfile::tempdir().unwrap();
@@ -1206,7 +1163,7 @@ mod tests {
         nb.write("Recipes/list", "keep me").unwrap();
         let file = outside(&dir, "List.txt", b"new");
         let first = nb.import(Some("Recipes"), &file).unwrap();
-        assert_eq!(first, Imported { id: "Recipes/List (2)".into(), numbered: true });
+        assert_eq!(first, Imported { id: "Recipes/List (2)".into(), numbered: true, ..Default::default() });
         assert_eq!(nb.import(Some("Recipes"), &file).unwrap().id, "Recipes/List (3)");
         assert_eq!(nb.read("Recipes/list").unwrap(), "keep me");
         assert!(!nb.import(None, &file).unwrap().numbered);
@@ -1262,10 +1219,10 @@ mod tests {
             ("a\\b.txt", "a-b"),
             ("café.txt", "café"),
         ] {
-            assert_eq!(page_name_for_file(Path::new(file)).unwrap(), page, "{file}");
+            assert_eq!(page_name_for_file(Path::new(file), false).unwrap(), page, "{file}");
         }
-        assert!(page_name_for_file(Path::new(".txt")).is_err());
-        assert!(page_name_for_file(Path::new(&format!("{}.txt", "é".repeat(120)))).unwrap().len() <= 190);
+        assert!(page_name_for_file(Path::new(".txt"), false).is_err());
+        assert!(page_name_for_file(Path::new(&format!("{}.txt", "é".repeat(120))), false).unwrap().len() <= 190);
     }
 
     // ---- Step 2: search ----

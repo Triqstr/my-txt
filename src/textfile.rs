@@ -38,7 +38,11 @@ pub fn decode(bytes: &[u8]) -> io::Result<(String, Encoding)> {
     if bytes.contains(&0) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "this is not a plain text file",
+            if crate::docx::looks_like_document(bytes) {
+                "this is not a plain text file. To bring in a Word document, choose Page, then Import files"
+            } else {
+                "this is not a plain text file"
+            },
         ));
     }
     if let Some(rest) = bytes.strip_prefix(BOM) {

@@ -46,11 +46,11 @@ You can open and edit any text file on your computer, not just the pages in ~/My
 - In an opened file, a [[Name]] link opens Name.txt from the same folder, or else your page called Name. Add link, Rename page and Delete page work on pages in your notes folder only.
 - Back (Alt+Left) returns to the page or file you had open before.
 
-## Import .txt files as pages
+## Import .txt files and Word documents as pages
 
-Import copies .txt files into your notes, each as a page under the heading (page) you choose. The name of the file becomes the name of the page: Tomato soup.txt becomes the page Tomato soup.
+Import copies .txt files and Word documents (.docx) into your notes, each as a page under the heading (page) you choose. The name of the file becomes the name of the page: Tomato soup.txt or Tomato soup.docx becomes the page Tomato soup.
 
-- Click the Page button, then Import .txt files (or press Ctrl+I). You can also right-click the heading in the page list and choose it there; that heading is then already picked.
+- Click the Page button, then Import files (or press Ctrl+I). You can also right-click the heading in the page list and choose it there; that heading is then already picked.
 - Pick the file. To import several at once, hold Ctrl and click each one, or press Ctrl+A for all of them. Then click Next.
 - Pick the page they go under. Type in the Find a page box to shorten the list. Top of the list puts them beside your top-level pages instead. If you import again straight away, the same heading is already picked. The line above the buttons shows where they will go.
 - Click Import. The first new page opens.
@@ -59,6 +59,21 @@ Import copies .txt files into your notes, each as a page under the heading (page
 - A page name can't contain [ ] or \, or start with a dot, so those are changed: list [old].txt becomes list (old).
 - Pictures and other files that are not plain text are not imported, and My TXT tells you which.
 - Pages you deleted can be brought back this way too: in the file picker press Ctrl+H to see hidden folders, and look in MyTXT, then .trash.
+
+## Word and Google Docs documents
+
+Word documents (.docx) are imported the same way as .txt files (see above). This also brings in your Google Docs, with their bookmarks.
+
+- Get your files from Google Docs: in Google Drive (drive.google.com), hold Ctrl and click the documents, then right-click and choose Download. Google makes .docx files of them, packed in a .zip file. Extract the .zip file first, then import the .docx files in it.
+- Bookmarks become My TXT bookmarks. Google Docs gives bookmarks no names, so each is named after the words it stands in front of: a bookmark at the heading Oven times becomes {#Oven times}. If that name is already used, it gets a number, such as {#Oven times (2)}. Bookmarks that were given a name in Word keep it.
+- Links and cross-references to a bookmark or a heading in the same document become [[#Name]] links. If the words of the link are different from the name, the words stay in front: see here [[#Oven times]].
+- Links from one document to another: import the documents together, in one go. Then links to a bookmark or heading in another document work too. A link to a whole document works if its words are the name of that document. Links that can't be matched keep their words and web address, and My TXT tells you how many there are.
+- Links to web pages keep their address behind the words, in ( ).
+- What is kept: the text, lists with their bullets and numbers, tables (one line for each row, with tabs between the cells), and footnotes (at the end of the page).
+- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as bold and colors. My TXT tells you how many pictures it left out.
+- From LibreOffice or ONLYOFFICE: save the document as Word (.docx), then import that file. Bookmarks keep the names you gave them there, with spaces instead of underscores: Oven_times becomes {#Oven times}.
+- Old Word files (.doc), LibreOffice files (.odt) and documents with a password can't be imported. Open them in LibreOffice or Word and save them as .docx without a password first.
+- To edit a Word document as a document, use LibreOffice or Word. Open file (Ctrl+O) in My TXT is for text files only.
 
 ## Selecting text with Ctrl and Alt
 
@@ -101,6 +116,7 @@ A bookmark marks one place in a page, so a link can take you straight to that pl
 - Links keep working when you rename the page, or cut the bookmark and paste it into another page.
 - Rename a bookmark: change its name in the text, then change it in the links to it as well. Search (Ctrl+F) for #Name to find them.
 - Remove a bookmark: delete {#Name} from the text. Clicking a link to it then says there is no such bookmark.
+- Bookmarks in Word and Google Docs documents come along when you import the document (see Word and Google Docs documents above).
 - Bookmarks work in the pages in your notes folder. A file you opened from another folder can link to them, but to be linked to from your pages it has to be imported first (Ctrl+I).
 
 ## Saving
@@ -130,7 +146,7 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 
 ## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list. Import .txt files and Empty trash are in the same menu.
+Use the Page button, or right-click a page in the list. Import files and Empty trash are in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
@@ -177,7 +193,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 
 - F1: this help
 - Ctrl+O: open any .txt file
-- Ctrl+I: import .txt files as pages
+- Ctrl+I: import .txt files and Word documents as pages
 - Ctrl+W: close the opened file you are editing (its tab goes away; the file stays on your computer)
 - Ctrl+S: save now
 - Ctrl+L: add a link to a sub-page at the cursor

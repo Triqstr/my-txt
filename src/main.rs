@@ -3,7 +3,9 @@
 
 mod autocopy;
 mod bookmarks;
+mod docx;
 mod help;
+mod import;
 mod settings;
 mod spell;
 mod storage;

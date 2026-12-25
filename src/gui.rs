@@ -210,7 +210,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page, import .txt files, or empty the trash")
+        .tooltip_text("Rename or delete this page, import files, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -263,7 +263,7 @@ fn build_window(app: &gtk::Application) {
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
     let import_section = gio::Menu::new();
-    import_section.append(Some("Import .txt files…"), Some("win.import-files"));
+    import_section.append(Some("Import files (.txt, Word)…"), Some("win.import-files"));
     page_menu.append_section(None, &import_section);
     // In its own part of the menu, because it isn't about the open page.
     let trash_section = gio::Menu::new();
@@ -2269,10 +2269,15 @@ impl Ui {
             Some("_Cancel"),
         );
         chooser.set_select_multiple(several);
+        // Several files are picked for an import, which can also read Word documents.
         let text = gtk::FileFilter::new();
-        text.set_name(Some("Text files"));
+        text.set_name(Some(if several { "Text and Word files" } else { "Text files" }));
         text.add_mime_type("text/plain");
         text.add_pattern("*.txt");
+        if several {
+            text.add_pattern("*.docx");
+            text.add_pattern("*.DOCX");
+        }
         chooser.add_filter(&text);
         let all = gtk::FileFilter::new();
         all.set_name(Some("All files"));
@@ -2305,10 +2310,10 @@ impl Ui {
         *self.file_chooser.borrow_mut() = Some(chooser);
     }
 
-    /// "Import .txt files…" (Ctrl+I): pick files, then the page they go under.
+    /// "Import files (.txt, Word)…" (Ctrl+I): pick files, then the page they go under.
     fn ask_import(self: &Rc<Self>) {
         let ui = self.clone();
-        self.pick_files("Import .txt files as pages", "_Next", true, move |paths| ui.ask_import_place(paths));
+        self.pick_files("Import text or Word files as pages", "_Next", true, move |paths| ui.ask_import_place(paths));
     }
 
     /// Second step of an import: choose the page (heading) the new pages go under.
@@ -2321,7 +2326,7 @@ impl Ui {
             }
         };
         let win = gtk::Window::builder()
-            .title("Import .txt files")
+            .title("Import files")
             .transient_for(&self.window)
             .modal(true)
             .default_width(420)
@@ -2490,15 +2495,28 @@ impl Ui {
     fn import_files(self: &Rc<Self>, paths: &[std::path::PathBuf], parent: Option<&str>) {
         let mut made = Vec::new();
         let mut notes = Vec::new();
-        for path in paths {
+        let (mut marks, mut links) = (0, 0);
+        let results = self.state.borrow().notebook.import_all(parent, paths);
+        for (path, result) in paths.iter().zip(results) {
             let name = textfile::tab_name(&path.to_string_lossy());
-            let result = self.state.borrow().notebook.import(parent, path);
             match result {
                 Ok(page) => {
                     if page.numbered {
                         let title = storage::page_title(&page.id);
                         notes.push(format!("{name} became \"{title}\", because that name was already used here."));
                     }
+                    let count = |n: usize, one: &str, more: &str| {
+                        if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
+                    };
+                    if page.lost_links > 0 {
+                        let what = count(page.lost_links, "link", "links");
+                        notes.push(format!("{name}: {what} to a place or document that was not found. The words are kept."));
+                    }
+                    if page.pictures > 0 {
+                        notes.push(format!("{name}: {} left out.", count(page.pictures, "picture was", "pictures were")));
+                    }
+                    marks += page.bookmarks;
+                    links += page.links;
                     made.push(page.id);
                 }
                 Err(e) => notes.push(format!("{name} was not imported: {e}.")),
@@ -2516,11 +2534,15 @@ impl Ui {
             Some(p) => format!("under \"{}\"", p.replace('/', " › ")),
             None => "at the top of the list".to_string(),
         };
-        let summary = match made.len() {
+        let mut summary = match made.len() {
             0 => "Nothing was imported".to_string(),
             1 => format!("Imported \"{}\" {place}", storage::page_title(&made[0])),
             n => format!("Imported {n} files {place}"),
         };
+        if marks + links > 0 {
+            let s = |n: usize| if n == 1 { "" } else { "s" };
+            summary.push_str(&format!(", with {marks} bookmark{} and {links} link{}", s(marks), s(links)));
+        }
         self.set_status(&summary);
         if !notes.is_empty() {
             const SHOWN: usize = 10;
@@ -2529,7 +2551,7 @@ impl Ui {
             if more > 0 {
                 notes.push(format!("…and {more} more."));
             }
-            self.tell("Import .txt files", &format!("{summary}.\n\n{}", notes.join("\n")));
+            self.tell("Import files", &format!("{summary}.\n\n{}", notes.join("\n")));
         }
     }
 

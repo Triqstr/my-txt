@@ -79,12 +79,18 @@ opens as that page.
 Older Latin-1 files are saved back the same way, inside or outside `~/MyTXT`,
 so letters like é are kept.
 
-## Import .txt files as pages
+## Import .txt files and Word documents as pages
 
-**Page → Import .txt files…** (Ctrl+I) copies one or more .txt files into your
+**Page → Import files…** (Ctrl+I) copies one or more .txt or .docx files into your
 notes. You choose the page they go under, and each file's name becomes the
 name of its page. The original files are not changed, and an existing page is
 never replaced (a second `List` becomes `List (2)`).
+
+Word documents, and Google Docs downloaded as .docx, keep their text, lists,
+tables, bookmarks and links. A bookmark is named after the words it stands in
+front of, such as `{#Oven times}`, and links to it become `[[#Oven times]]`.
+Import documents that link to each other together, so those links work too.
+Pictures, comments and formatting are left out.
 
 ## If another program changes the same page
 
@@ -112,7 +118,7 @@ page is copied as soon as you let go, without Ctrl+C. It is off to begin with.
 Version 0.5: sub-pages, links, bookmarks, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file,
-importing .txt files as pages,
+importing .txt files and Word documents as pages,
 Ctrl/Alt click selecting, and copying text by highlighting it.
 
 My TXT is **alpha**. I have used it every day for my own notes since I made it
@@ -277,7 +283,7 @@ To try it without touching your real notes, point it at a scratch folder:
 
 - F1: Help
 - Ctrl+S: save now (pages also save by themselves about every 1.5 seconds while you type)
-- Ctrl+I: import .txt files as pages
+- Ctrl+I: import .txt files and Word documents as pages
 - Ctrl+L: add a link to a sub-page at the cursor
 - Ctrl+B: place a bookmark at the cursor
 - Ctrl+K: link to a bookmark
