@@ -51,13 +51,13 @@ You can open and edit any text file on your computer, not just the pages in ~/My
 Import copies .txt files and Word documents (.docx) into your notes, each as a page under the heading (page) you choose. The name of the file becomes the name of the page: Tomato soup.txt or Tomato soup.docx becomes the page Tomato soup.
 
 - Click the Page button, then Import files (or press Ctrl+I). You can also right-click the heading in the page list and choose it there; that heading is then already picked.
-- Pick the file. To import several at once, hold Ctrl and click each one, or press Ctrl+A for all of them. Then click Next.
+- Pick the file. To import several at once, hold Ctrl and click each one, or press Ctrl+A for all of them. Then click Next. If there are folders in the list too, Ctrl+A selects them as well and Next may do nothing. Then click the first file, and hold Shift and click the last one.
 - Pick the page they go under. Type in the Find a page box to shorten the list. Top of the list puts them beside your top-level pages instead. If you import again straight away, the same heading is already picked. The line above the buttons shows where they will go.
-- Click Import. The first new page opens.
+- Click Import. The first new page opens. If something needs your attention, a message says so. Files that were not imported come first in it, each with the reason.
 - Your original files are not changed or moved. The pages are copies, so later changes to one don't change the other. To edit a file where it is instead, use Open file.
 - Import never replaces a page. If the name is already used there, the new page gets a number, such as List (2), and My TXT tells you.
 - A page name can't contain [ ] or \, or start with a dot, so those are changed: list [old].txt becomes list (old).
-- Pictures and other files that are not plain text are not imported, and My TXT tells you which.
+- Pictures and other files that are not plain text are not imported, and My TXT tells you which. Folders are not imported either: go into the folder and select the files there.
 - Pages you deleted can be brought back this way too: in the file picker press Ctrl+H to see hidden folders, and look in MyTXT, then .trash.
 
 ## Word and Google Docs documents
@@ -66,11 +66,16 @@ Word documents (.docx) are imported the same way as .txt files (see above). This
 
 - Get your files from Google Docs: in Google Drive (drive.google.com), hold Ctrl and click the documents, then right-click and choose Download. Google makes .docx files of them, packed in a .zip file. Extract the .zip file first, then import the .docx files in it.
 - Bookmarks become My TXT bookmarks. Google Docs gives bookmarks no names, so each is named after the words it stands in front of: a bookmark at the heading Oven times becomes {#Oven times}. If that name is already used, it gets a number, such as {#Oven times (2)}. Bookmarks that were given a name in Word keep it.
-- Links and cross-references to a bookmark or a heading in the same document become [[#Name]] links. If the words of the link are different from the name, the words stay in front: see here [[#Oven times]].
-- Links from one document to another: import the documents together, in one go. Then links to a bookmark or heading in another document work too. A link to a whole document works if its words are the name of that document. Links that can't be matched keep their words and web address, and My TXT tells you how many there are.
+- Links and cross-references to a bookmark or a heading in the same document become links here too. They show the words they had in the document.
+- Links from one document to another: links to a bookmark or heading in another document, such as in a table of contents, work once both documents are imported. You can import them together or one by one, in any order. A link whose document is not there yet keeps its words and web address, and My TXT tells you how many there are. When you import that document later, the web address becomes a link by itself.
+- Pages that you imported with an older version and that still show web addresses are put right the next time you import something.
+- If you import a document and a copy of it ("Copy of …"), links go to the original.
+- A link to a whole document works if its words are the name of that document and the two are imported together.
+- My TXT keeps a list of the bookmarks it imported in the hidden file .imported-bookmarks in your notes folder. It is only used to make these links.
 - Links to web pages keep their address behind the words, in ( ).
-- What is kept: the text, lists with their bullets and numbers, tables (one line for each row, with tabs between the cells), and footnotes (at the end of the page).
-- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as titles, sizes, bold and colors. My TXT tells you how many pictures it left out.
+- Headings become titles. In Word, Google Docs, LibreOffice and ONLYOFFICE these are the lines with a heading style, such as Heading 1. Title and Heading 1 become a title, Heading 2 a heading, and Subtitle, Heading 3 and deeper ones a small heading (see Titles and headings below). A line that was only made big or bold by hand stays normal text; click in it and press Ctrl+1 to make it a title. In a table, a heading becomes normal text, because each row is one line.
+- What is kept: the text, headings, lists with their bullets and numbers, tables (one line for each row, with tabs between the cells), and footnotes (at the end of the page).
+- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as sizes, bold and colors. My TXT tells you how many pictures it left out.
 - From LibreOffice or ONLYOFFICE: save the document as Word (.docx), then import that file. Bookmarks keep the names you gave them there, with spaces instead of underscores: Oven_times becomes {#Oven times}.
 - Old Word files (.doc), LibreOffice files (.odt) and documents with a password can't be imported. Open them in LibreOffice or Word and save them as .docx without a password first.
 - To edit a Word document as a document, use LibreOffice or Word. Open file (Ctrl+O) in My TXT is for text files only.
@@ -83,7 +88,9 @@ Make a line stand out as the title of a page or the heading of a part.
 - Press Enter at the end of the line to go on with normal text.
 - Turn it back: click in the line and choose Title, then Normal text (Ctrl+0).
 - Several lines at once: highlight them first.
-- In the text, a title starts with # and a space, a heading with ## and a small heading with ###. They are shown small and gray. You can type them yourself too. This is how the page stays a plain .txt file, and many other programs know these marks as well.
+- Headings in Word and Google Docs documents become titles by themselves when you import the document (see Word and Google Docs documents above).
+- In the text, a title starts with # and a space, a heading with ## and a small heading with ###. These marks are out of sight (see Marks in the text below). You can type them yourself too. This is how the page stays a plain .txt file, and many other programs know these marks as well.
+- Backspace at the start of a title makes it normal text again, like Ctrl+0.
 - A line that starts with # and a space for another reason is shown as a title too. Put a space in front of the # to stop that.
 - A title follows the Text font and size in Settings: it is always a bit bigger than your normal text. Making a line a title takes off the sizes you gave its words before; you can give them a size again afterwards.
 
@@ -95,10 +102,21 @@ Make some words bigger or smaller than the rest.
 - Bigger (Ctrl+>) and Smaller (Ctrl+<) go one step at a time. On most keyboards, that is Ctrl+Shift+. and Ctrl+Shift+, (the full stop and comma keys). The words stay highlighted, so you can press it again.
 - With nothing highlighted, the size is for the word the cursor is in. If the cursor is not inside a word, it is for what you type next; choose Size, then Normal size, to go on with normal text.
 - Turn it back: highlight the words and choose Size, then Normal size.
-- In the text, sized words are written {size 24}like this{/size}. The two marks are shown small and gray. If you delete one by hand, delete the other as well. Copying whole lines copies the marks too.
+- In the text, sized words are written {size 24}like this{/size}. The two marks are out of sight (see Marks in the text below).
 - To change the size of all the text instead, use Ctrl+Plus and Ctrl+Minus or Settings. Words with a size of their own keep it.
 - Titles and sizes work in your pages and in .txt and .md files you open. Other files, such as scripts, are shown as they are.
 - Undo (Ctrl+Z) takes back a title or size like any other change.
+
+## Marks in the text
+
+Titles, sizes and bookmarks are kept in the page as marks: # in front of a title, {size 24} and {/size} around sized words, {#Name} for a bookmark, and [[ ]] around a link. My TXT keeps these marks out of sight, so you see only your words.
+
+- Show marks: press Ctrl+M, or choose Title, then Show or hide marks, or use the Show marks switch in Settings. The # and size marks then show small and gray and bookmarks show in orange, so you can change or delete them. Links show their [[ ]]. Press Ctrl+M again to hide them.
+- While they are out of sight, Backspace and Delete skip the marks, so you can't break one by accident. Deleting a whole line deletes its marks too, and deleting all the words of a link deletes the link. What you type beside a link does not become part of it.
+- Copying whole lines inside My TXT keeps their titles, sizes and bookmarks. After pasting a copy of a line that has a bookmark, that bookmark is in two places; show the marks and delete one of them.
+- Pasting into another program gives only the words you see. With the marks shown, they are copied as well.
+- In other programs, and in the .txt files themselves, the marks can always be seen.
+- The # shows while a title has no words yet.
 
 ## Selecting text with Ctrl and Alt
 
@@ -124,7 +142,7 @@ My TXT can copy text as soon as you highlight it, so you don't need Ctrl+C. This
 
 ## Links and sub-pages
 
-- A link to another page is written in the text as [[Page name]]. Links are shown in blue and underlined.
+- A link to another page is written in the text as [[Page name]]. Links are shown in blue and underlined, and the [[ ]] is out of sight (see Marks in the text above).
 - Add link (Ctrl+L): type a sub-page name and My TXT puts [[name]] at the cursor and makes the sub-page. You can also just type [[name]] yourself.
 - Click a link to open that page. My TXT looks for, in order: a sub-page of this page with that name, a page beside this one, a top-level page. If none exists, it makes a new sub-page.
 - Back (Alt+Left) returns to the page you came from. It remembers the last 50 pages.
@@ -136,11 +154,11 @@ A bookmark marks one place in a page, so a link can take you straight to that pl
 - Place a bookmark: click the place in the text, choose Bookmark, then Place a bookmark here (Ctrl+B), type a name, and press Enter. If you highlight some text first, such as a heading, it is suggested as the name and the bookmark goes in front of it.
 - Link to it: click where the link should go, on the same page or any other page, choose Bookmark, then Link to a bookmark (Ctrl+K). Pick the bookmark from the list, which shows all your pages' bookmarks. You can type part of its name, or of its page's name, to find it.
 - Click the link to go there. The page opens at the bookmark, with the cursor just after it. Back (Alt+Left) returns to the page you came from. If the bookmark is on the page you are already on, the page only scrolls, so Back does not undo that jump.
-- In the text, a bookmark is written {#Name} (shown in orange) and a link to it [[#Name]] (shown in blue). You can type them yourself too.
-- Every bookmark needs its own name. Upper and lower case count as the same. A name can't contain { } [ ] / or \. If you type the same name in two places by hand, a link goes to the one on its own page, or else to the first one in the page list.
+- In the text, a bookmark is written {#Name} and a link to it [[#Name]]. To show other words for the link, write [[#Name|other words]]. You see only the words, in blue; Ctrl+M shows the marks, with the bookmark in orange. You can type them yourself too.
+- Every bookmark needs its own name. Upper and lower case count as the same. A name can't contain { } [ ] / | or \. If you type the same name in two places by hand, a link goes to the one on its own page, or else to the first one in the page list.
 - Links keep working when you rename the page, or cut the bookmark and paste it into another page.
-- Rename a bookmark: change its name in the text, then change it in the links to it as well. Search (Ctrl+F) for #Name to find them.
-- Remove a bookmark: delete {#Name} from the text. Clicking a link to it then says there is no such bookmark.
+- Rename a bookmark: press Ctrl+M to show the marks, change its name in the text, then change it in the links to it as well. Search (Ctrl+F) for #Name to find them.
+- Remove a bookmark: press Ctrl+M to show the marks and delete {#Name} from the text. Clicking a link to it then says there is no such bookmark.
 - Bookmarks in Word and Google Docs documents come along when you import the document (see Word and Google Docs documents above).
 - Bookmarks work in the pages in your notes folder. A file you opened from another folder can link to them, but to be linked to from your pages it has to be imported first (Ctrl+I).
 
@@ -198,6 +216,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Start full screen: open in full screen. F11 switches full screen on and off at any time; the toolbar stays visible.
 - Spell check and Spelling language (see Spell check above).
 - Copy highlighted text: copies text as soon as you highlight it (see Copy text by highlighting it above). Off unless you turn it on.
+- Show marks: shows the marks of titles, sizes, bookmarks and links in the text (see Marks in the text above). Off unless you turn it on.
 - Check for updates and Get test versions (see Updates below).
 
 ## Read your notes on an Android phone
@@ -211,7 +230,7 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Titles and sizes show as they do on the computer.
 - Tap a blue link to open its page or go to its bookmark. A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
 - The magnifying glass is Search, for words in all your pages.
-- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Read notes again reads every page afresh. Choose notes folder picks another folder. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser.
+- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Read notes again reads every page afresh. Choose notes folder picks another folder. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser. The bottom of the menu says which version of the app you have.
 - Dark or light follows the phone's own setting.
 
 ## Updates
@@ -241,6 +260,7 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Ctrl+1 / Ctrl+2 / Ctrl+3: make the line a title, heading or small heading
 - Ctrl+0: make the line normal text again
 - Ctrl+> / Ctrl+<: make the highlighted text bigger or smaller
+- Ctrl+M: show or hide the marks of titles, sizes and bookmarks
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
 - Alt+Left: go back to the previous page

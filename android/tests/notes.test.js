@@ -8,7 +8,7 @@ const Notes = require("../assets/notes.js");
 const book = (pages) => new Notes.Notebook(Object.entries(pages).map(([id, text]) => ({ id, text })));
 
 test("links are found, and broken ones are ignored", () => {
-  assert.deepEqual(Notes.findLinks("Café [[Soups]] end"), [{ start: 5, end: 14, name: "Soups" }]);
+  assert.deepEqual(Notes.findLinks("Café [[Soups]] end"), [{ start: 5, end: 14, name: "Soups", words: "Soups" }]);
   assert.deepEqual(Notes.findLinks("[[]] [[a\nb]] [[.hidden]] [[a/b]] [[open"), []);
   assert.deepEqual(Notes.findLinks("[[ Spaces ]][[Next]]").map((l) => l.name), ["Spaces", "Next"]);
 });
@@ -41,12 +41,23 @@ test("a bookmark link works from any page and prefers its own page", () => {
   assert.equal(b.follow("C", "#Missing"), null);
 });
 
+test("a link to a bookmark can show other words", () => {
+  const { findLinks } = Notes;
+  const shown = (text) => findLinks(text).map((l) => [l.name, l.words]);
+  assert.deepEqual(shown("a [[#Cake (2)|Chocolate Cake]] b"), [["#Cake (2)", "Chocolate Cake"]]);
+  assert.deepEqual(shown("[[#Oven times]] [[Bread]] [[A|B]]"), [["#Oven times", "Oven times"], ["Bread", "Bread"], ["A|B", "A|B"]]);
+  const b = book({ "Home": "[[#Cake (2)|Cake]]", "Cake": "x\n{#Cake (2)}" });
+  assert.equal(b.follow("Home", findLinks(b.text("Home"))[0].name).page, "Cake");
+});
+
 test("search finds words in text and names, whatever their case", () => {
   const b = book({ "Home": "one\nCafé AU lait here\nthree", "Lait": "", "Other": "a+b" });
   assert.deepEqual(b.search("au LAIT").map((h) => [h.page, h.line]), [["Home", "Café AU lait here"]]);
   assert.deepEqual(b.search("lait").map((h) => h.page), ["Home", "Lait"]);
   assert.deepEqual(b.search("a+b").map((h) => h.page), ["Other"]);
   assert.deepEqual(b.search("  "), []);
+  const spaces = book({ "Chocolate\u00a0Cake": "Mix" });
+  assert.deepEqual(spaces.search("chocolate cake").map((h) => h.page), ["Chocolate\u00a0Cake"]);
 });
 
 test("a page that can't be read doesn't stop the others", () => {
@@ -84,4 +95,11 @@ test("search does not find or show the markers", () => {
   const b = book({ "Home": "## Oven {size 24}times{/size}" });
   assert.deepEqual(b.search("size"), []);
   assert.deepEqual(b.search("times"), [{ page: "Home", line: "Oven times", start: 17, end: 22 }]);
+});
+
+test("the version shown in the app is the version of the app", () => {
+  const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  const version = /android:versionName="([^"]+)"/.exec(read("AndroidManifest.xml"))[1];
+  assert.ok(read("assets/index.html").includes(`<div class="version">Version ${version}</div>`));
+  assert.ok(read("assets/index.html").includes(`My TXT for Android ${version}`));
 });

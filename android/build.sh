@@ -17,7 +17,13 @@ APK=build/my-txt-viewer-$VERSION.apk
 rm -rf build/gen build/classes build/*.apk build/classes.dex
 mkdir -p build/gen build/classes
 
-aapt package -f -m -M AndroidManifest.xml -S res -A assets -I "$SDK" -J build/gen -F build/unsigned.apk -0 arsc
+# The app's pages go in a folder named after the version. Every version then has its own
+# addresses, so the phone can't show a page it remembers from the version before.
+rm -rf build/assets
+mkdir -p build/assets
+cp -R assets "build/assets/$VERSION"
+
+aapt package -f -m -M AndroidManifest.xml -S res -A build/assets -I "$SDK" -J build/gen -F build/unsigned.apk -0 arsc
 javac -nowarn -Xlint:-options -encoding UTF-8 -source 8 -target 8 -bootclasspath "$SDK" -d build/classes \
     build/gen/io/github/triqstr/mytxt/R.java src/io/github/triqstr/mytxt/*.java
 dalvik-exchange --dex --min-sdk-version=24 --output=build/classes.dex build/classes

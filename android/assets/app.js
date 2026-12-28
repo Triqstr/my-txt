@@ -93,7 +93,7 @@ const app = (() => {
     for (const part of parts) {
       plain(part.start);
       if (!part.hide) {
-        const el = part.link ? drawLink(part.name) : make("span", "mark", part.name);
+        const el = part.link ? drawLink(part.name, part.words) : make("span", "mark", part.name);
         if (hit && hit.start >= part.start && hit.start < part.end) el.classList.add("found");
         add(el, part.start);
       }
@@ -102,10 +102,10 @@ const app = (() => {
     plain(text.length);
   }
 
-  function drawLink(name) {
+  function drawLink(name, words) {
     const mark = Notes.linkedBookmark(name);
     const target = book.follow(here, name);
-    const el = make("a", target ? "link" : "link missing", mark ?? name);
+    const el = make("a", target ? "link" : "link missing", words);
     el.setAttribute("role", "link");
     el.addEventListener("click", () => {
       if (target) {

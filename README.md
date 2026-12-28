@@ -48,7 +48,7 @@ page is renamed, or after the bookmark is moved to another page.
 - **Size** makes the highlighted words any size from 6 to 72 points, or a step
   bigger (Ctrl+>) or smaller (Ctrl+<). In the file they are written `{size 24}like this{/size}`.
 
-The marks are shown small and gray, so the pages stay plain text files.
+These marks, and `{#bookmarks}`, are kept out of sight. **Ctrl+M** (or **Show marks** in Settings) shows them, small and gray.
 
 ## Rename and delete pages
 
@@ -95,10 +95,12 @@ notes. You choose the page they go under, and each file's name becomes the
 name of its page. The original files are not changed, and an existing page is
 never replaced (a second `List` becomes `List (2)`).
 
-Word documents, and Google Docs downloaded as .docx, keep their text, lists,
-tables, bookmarks and links. A bookmark is named after the words it stands in
+Word documents, and Google Docs downloaded as .docx, keep their text, headings, lists,
+tables, bookmarks and links. Title and Heading 1 become a title (`# `), Heading 2 a
+heading (`## `), and deeper ones and Subtitle a small heading (`### `). A bookmark is named after the words it stands in
 front of, such as `{#Oven times}`, and links to it become `[[#Oven times]]`.
-Import documents that link to each other together, so those links work too.
+Links from one document to a bookmark or heading in another work once both are
+imported, together or one by one.
 Pictures, comments and formatting are left out.
 
 ## Read your notes on an Android phone

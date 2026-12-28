@@ -20,11 +20,14 @@ const Notes = (() => {
   /** The bookmark name trimmed and without # in front, or null if it isn't one. */
   function validBookmarkName(name) {
     name = name.trim().replace(/^[# ]+/, "").trimEnd();
-    if (!name || /[{}[\]/\\\u0000-\u001f\u007f-\u009f]/.test(name)) return null;
+    if (!name || /[{}[\]/\\|\u0000-\u001f\u007f-\u009f]/.test(name)) return null;
     return validPageName("#" + name) === null ? null : name;
   }
 
-  /** Every [[Page name]] in a text, as {start, end, name}. A link fits on one line. */
+  /**
+   * Every [[Page name]], [[#Bookmark]] and [[#Bookmark|words to show]] in a text, as
+   * {start, end, name, words}. A link fits on one line.
+   */
   function findLinks(text) {
     const links = [];
     let i = 0;
@@ -32,11 +35,13 @@ const Notes = (() => {
       const close = text.indexOf("]]", i + 2);
       if (close < 0) break;
       const inner = text.slice(i + 2, close);
-      const name = inner.includes("\n") ? null : validPageName(inner);
+      // Only for bookmarks: the name of a page may have a | in it.
+      const shown = /^( *#[^|]*)\|(.*[^ ].*)$/.exec(inner);
+      const name = inner.includes("\n") ? null : validPageName(shown ? shown[1] : inner);
       if (name === null) {
         i += 1;
       } else {
-        links.push({ start: i, end: close + 2, name });
+        links.push({ start: i, end: close + 2, name, words: shown ? shown[2].trim() : linkedBookmark(name) ?? name });
         i = close + 2;
       }
     }
@@ -177,7 +182,7 @@ const Notes = (() => {
     search(words) {
       words = words.trim();
       if (!words) return [];
-      const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+      const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[^\\S\\n]+"), "iu"); // any kind of space between words
       const hits = [];
       for (const page of this.ids) {
         const text = blankMarkers(this.text(page));

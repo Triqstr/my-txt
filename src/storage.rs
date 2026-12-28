@@ -52,8 +52,10 @@ pub struct Link {
     pub start: usize,
     /// Position just after the last `]`.
     pub end: usize,
-    /// The page name between the brackets.
+    /// The page name between the brackets, or `#` and the name of a bookmark.
     pub name: String,
+    /// Where the words are that are shown for it: `[[Name]]`, `[[#Name]]` or `[[#Name|words]]`.
+    pub words: (usize, usize),
 }
 
 /// A page that matches a search.
@@ -268,15 +270,17 @@ impl Notebook {
 
     /// Pages whose name or text contains `query` (upper/lower case ignored).
     pub fn search(&self, query: &str) -> io::Result<Vec<SearchHit>> {
-        let query = query.trim().to_lowercase();
+        // Documents often have special spaces between words, which look like normal ones.
+        let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let query = plain(query);
         let mut hits = Vec::new();
         if query.is_empty() {
             return Ok(hits);
         }
         for id in self.pages()? {
             let text = format::without_size_markers(&self.read(&id).unwrap_or_default());
-            let line = text.lines().find(|l| l.to_lowercase().contains(&query));
-            let name_matches = page_title(&id).to_lowercase().contains(&query);
+            let line = text.lines().find(|l| plain(l).contains(&query));
+            let name_matches = plain(page_title(&id)).contains(&query);
             if line.is_some() || name_matches {
                 let line = line.map(|l| shorten(format::without_heading_marker(l.trim()), 80)).unwrap_or_default();
                 hits.push(SearchHit { page: id, line });
@@ -584,7 +588,8 @@ fn shorten(s: &str, max_chars: usize) -> String {
     }
 }
 
-/// Finds every `[[Page name]]` link in a text. A link must fit on one line.
+/// Finds every `[[Page name]]`, `[[#Bookmark]]` and `[[#Bookmark|words to show]]` in a text.
+/// A link must fit on one line.
 pub fn find_links(text: &str) -> Vec<Link> {
     let chars: Vec<char> = text.chars().collect();
     let mut links = Vec::new();
@@ -601,9 +606,23 @@ pub fn find_links(text: &str) -> Vec<Link> {
                 j += 1;
             }
             if let Some(close) = closed {
-                let inner: String = chars[i + 2..close].iter().collect();
-                if let Ok(name) = valid_page_name(&inner) {
-                    links.push(Link { start: i, end: close + 2, name });
+                let inner = &chars[i + 2..close];
+                let first = |from: usize| from + chars[from..close].iter().take_while(|c| **c == ' ').count();
+                let mut name_end = close;
+                let mut words = (i + 2, close);
+                if chars[first(i + 2)] == '#' {
+                    words.0 = i + 2 + inner.iter().take_while(|c| matches!(c, '#' | ' ')).count();
+                    // Only for bookmarks: the name of a page may have a | in it.
+                    if let Some(bar) = inner.iter().position(|c| *c == '|').map(|p| i + 2 + p) {
+                        if first(bar + 1) < close {
+                            name_end = bar;
+                            words.0 = bar + 1;
+                        }
+                    }
+                }
+                let name: String = chars[i + 2..name_end].iter().collect();
+                if let Ok(name) = valid_page_name(&name) {
+                    links.push(Link { start: i, end: close + 2, name, words });
                     i = close + 2;
                     continue;
                 }
@@ -617,6 +636,15 @@ pub fn find_links(text: &str) -> Vec<Link> {
 /// The text to put in a page for a link to `name`.
 pub fn link_text(name: &str) -> String {
     format!("[[{name}]]")
+}
+
+/// The text for a link to bookmark `name` that shows as `words`.
+pub fn link_text_showing(name: &str, words: &str) -> String {
+    let words = words.trim();
+    if words.is_empty() || words.to_lowercase() == name.to_lowercase() {
+        return link_text(&format!("#{name}"));
+    }
+    link_text(&format!("#{name}|{}", words.replace('[', "(").replace(']', ")")))
 }
 
 /// Checks that a page name can be used as a file name and returns it trimmed.
@@ -857,8 +885,8 @@ mod tests {
         assert_eq!(
             links,
             vec![
-                Link { start: 4, end: 13, name: "Soups".into() },
-                Link { start: 18, end: 29, name: "Bread".into() },
+                Link { start: 4, end: 13, name: "Soups".into(), words: (6, 11) },
+                Link { start: 18, end: 29, name: "Bread".into(), words: (20, 27) },
             ]
         );
     }
@@ -867,14 +895,30 @@ mod tests {
     fn link_positions_count_characters_not_bytes() {
         // "é" and "→" are more than one byte each.
         let links = find_links("Café → [[Menu]]");
-        assert_eq!(links, vec![Link { start: 7, end: 15, name: "Menu".into() }]);
+        assert_eq!(links, vec![Link { start: 7, end: 15, name: "Menu".into(), words: (9, 13) }]);
     }
 
     #[test]
     fn broken_or_empty_links_are_ignored() {
         assert!(find_links("[[]] [[ ]] [[a/b]] [[open\nclose]] [[never closed").is_empty());
         // An extra [ in front is left as plain text and the rest is still a link.
-        assert_eq!(find_links("[[[Name]]"), vec![Link { start: 1, end: 9, name: "Name".into() }]);
+        assert_eq!(find_links("[[[Name]]"), vec![Link { start: 1, end: 9, name: "Name".into(), words: (3, 7) }]);
+    }
+
+    #[test]
+    fn a_link_to_a_bookmark_can_show_other_words() {
+        let shown = |text: &str| {
+            let link = find_links(text).remove(0);
+            let words: String = text.chars().skip(link.words.0).take(link.words.1 - link.words.0).collect();
+            (link.name, words)
+        };
+        let is = |name: &str, words: &str| (name.to_string(), words.to_string());
+        assert_eq!(shown("é [[#Cake (2)|Chocolate Cake]]"), is("#Cake (2)", "Chocolate Cake"));
+        assert_eq!(shown("[[#Oven times]]"), is("#Oven times", "Oven times"));
+        assert_eq!(shown("[[A|B]]"), is("A|B", "A|B")); // a page name may have a | in it
+        assert_eq!(link_text_showing("Cake (2)", " Best [old] cake "), "[[#Cake (2)|Best (old) cake]]");
+        assert_eq!(link_text_showing("Cake", "cake"), "[[#Cake]]");
+        assert_eq!(link_text_showing("Cake", ""), "[[#Cake]]");
     }
 
     #[test]
@@ -1252,6 +1296,15 @@ mod tests {
         nb.write("Bread", "## Oven {size 24}times{/size}").unwrap();
         assert_eq!(nb.search("oven times").unwrap()[0].line, "Oven times");
         assert!(nb.search("size").unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_finds_words_with_special_spaces_between_them() {
+        let (_dir, nb) = notebook();
+        nb.write("Chocolate\u{a0}Cake", "Mix it").unwrap();
+        nb.write("Ice", "Ice\u{a0} cream\tno churn").unwrap();
+        assert_eq!(nb.search("chocolate cake").unwrap()[0].page, "Chocolate\u{a0}Cake");
+        assert_eq!(nb.search("Ice cream no churn").unwrap()[0].page, "Ice");
     }
 
     #[test]

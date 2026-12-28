@@ -1,7 +1,7 @@
 //! Reading Word documents (.docx), such as the ones Google Docs makes.
 //!
-//! A .docx file is a .zip holding XML files. This takes out the text, the bookmarks
-//! and the links, and leaves the looks behind (fonts, colours, pictures).
+//! A .docx file is a .zip holding XML files. This takes out the text, the headings, the
+//! bookmarks and the links, and leaves the looks behind (fonts, colours, pictures).
 //! Turning the result into a page is done in import.rs.
 
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ pub enum Piece {
     Link(String, Target),
     /// A bookmark, by its raw name, such as `bookmark=id.x7k2` or `Oven_times`.
     Mark(String),
+    /// The start of a line that is a heading: 1 for a title, 2 for a heading, 3 for a small heading.
+    Heading(u8),
 }
 
 /// What was read from a .docx file.
@@ -373,6 +375,29 @@ impl Reader {
     }
 
     fn paragraph(&mut self, n: Node, depth: usize) {
+        // A table row becomes one line, so a heading in a cell can't have a line of its own.
+        match self.lists.heading(n).filter(|_| !self.in_row && self.at_line_start()) {
+            Some(level) => {
+                let before = std::mem::take(&mut self.pieces);
+                self.paragraph_text(n, depth);
+                let line = std::mem::replace(&mut self.pieces, before);
+                self.pieces.extend(heading_line(line, level));
+            }
+            None => self.paragraph_text(n, depth),
+        }
+        self.end_line();
+        let boxes = std::mem::take(&mut self.boxes);
+        self.pieces.extend(boxes);
+    }
+
+    fn at_line_start(&self) -> bool {
+        match self.pieces.iter().rev().find(|p| !matches!(p, Piece::Mark(_))) {
+            Some(Piece::Text(t)) => t.ends_with('\n'),
+            other => other.is_none(),
+        }
+    }
+
+    fn paragraph_text(&mut self, n: Node, depth: usize) {
         let outer = std::mem::replace(&mut self.in_paragraph, true);
         if let Some(prefix) = self.lists.prefix(n) {
             // A list mark is never part of a link that runs on from the line above.
@@ -383,9 +408,6 @@ impl Reader {
         }
         self.children(n, depth);
         self.in_paragraph = outer;
-        self.end_line();
-        let boxes = std::mem::take(&mut self.boxes);
-        self.pieces.extend(boxes);
     }
 
     /// A table row becomes one line, with a tab between its cells.
@@ -465,7 +487,65 @@ impl Reader {
     }
 }
 
-// ---- Lists ----
+/// Puts the start of a heading in front of a paragraph's words, and keeps them on one line.
+/// A paragraph without words, often used as an empty line, is not made a heading.
+fn heading_line(line: Vec<Piece>, level: u8) -> Vec<Piece> {
+    let has_words = |p: &Piece| matches!(p, Piece::Text(t) | Piece::Link(t, _) if !t.trim().is_empty());
+    let (Some(first), Some(last)) = (line.iter().position(has_words), line.iter().rposition(has_words)) else {
+        return line;
+    };
+    let mut before = String::new(); // line and page breaks in front of the words
+    let mut out = Vec::new();
+    for (i, piece) in line.into_iter().enumerate() {
+        let Piece::Text(text) = piece else {
+            out.push(piece);
+            continue;
+        };
+        let start = if i <= first { text.len() - text.trim_start().len() } else { 0 };
+        let end = if i >= last { text.trim_end().len().max(start) } else { text.len() };
+        before.extend(text[..start].chars().filter(|c| *c == '\n'));
+        let breaks: String = text[end..].chars().filter(|c| *c == '\n').collect();
+        out.push(Piece::Text(text[start..end].replace('\n', " ") + &breaks));
+    }
+    out.retain(|p| !matches!(p, Piece::Text(t) if t.is_empty()));
+    out.insert(0, Piece::Heading(level));
+    if !before.is_empty() {
+        out.insert(0, Piece::Text(before));
+    }
+    out
+}
+
+// ---- Styles and lists ----
+
+/// What a paragraph style says about the paragraphs that use it.
+#[derive(Default)]
+struct Style {
+    /// The number and level of the list it puts them in.
+    list: Option<String>,
+    level: Option<usize>,
+    /// The heading it makes them: 1 to 3, as in [`Piece::Heading`].
+    heading: Option<u8>,
+    based_on: Option<String>,
+}
+
+/// The heading a built-in style stands for. My TXT has three kinds, so deeper ones become the third.
+/// These names are the same in every language Word is used in.
+fn heading_named(style: &str) -> Option<u8> {
+    match style.to_lowercase().as_str() {
+        "title" => Some(1),
+        "subtitle" => Some(3),
+        name => {
+            let number: u8 = name.strip_prefix("heading")?.trim_start().parse().ok()?;
+            (1..=9).contains(&number).then_some(number.min(3))
+        }
+    }
+}
+
+/// The heading meant by an outline level, which counts from 0. Level 9 is ordinary text.
+fn heading_outlined(ppr: Node) -> Option<u8> {
+    let level: u8 = val(ppr, "outlineLvl")?.parse().ok()?;
+    (level < 9).then_some((level + 1).min(3))
+}
 
 #[derive(Clone, Default)]
 struct Level {
@@ -475,14 +555,13 @@ struct Level {
     start: i64,
 }
 
-/// The numbered and bulleted lists of a document.
+/// The paragraph styles of a document, and its numbered and bulleted lists.
 #[derive(Default)]
 struct Lists {
     levels: HashMap<String, HashMap<usize, Level>>,
     /// List number -> the list it is a copy of, and the numbers it starts again from.
     lists: HashMap<String, (String, HashMap<usize, i64>)>,
-    /// Style -> (list number, level, the style it is based on).
-    styles: HashMap<String, (Option<String>, Option<usize>, Option<String>)>,
+    styles: HashMap<String, Style>,
     counts: HashMap<String, HashMap<usize, i64>>,
     used: Vec<String>,
 }
@@ -519,12 +598,32 @@ impl Lists {
         }
         if let Ok(xml) = parse(styles) {
             for s in xml.root_element().children().filter(|c| is(*c, "style")) {
-                let (list, level) = child(s, "pPr").map(list_of).unwrap_or_default();
+                let ppr = child(s, "pPr");
+                let (list, level) = ppr.map(list_of).unwrap_or_default();
+                let heading = val(s, "name").and_then(heading_named).or_else(|| heading_outlined(ppr?));
                 let based_on = val(s, "basedOn").map(str::to_string);
-                out.styles.insert(attr(s, "styleId").unwrap_or_default().into(), (list, level, based_on));
+                out.styles.insert(attr(s, "styleId").unwrap_or_default().into(), Style { list, level, heading, based_on });
             }
         }
         out
+    }
+
+    /// The heading a paragraph is, by its style or by its own outline level.
+    fn heading(&self, paragraph: Node) -> Option<u8> {
+        let ppr = child(paragraph, "pPr")?;
+        let mut style = val(ppr, "pStyle");
+        for _ in 0..10 {
+            let Some(id) = style else { break };
+            let Some(known) = self.styles.get(id) else {
+                // The list of styles is missing or incomplete, so go by what the style is called.
+                return heading_named(id).or_else(|| heading_outlined(ppr));
+            };
+            if known.heading.is_some() {
+                return known.heading;
+            }
+            style = known.based_on.as_deref();
+        }
+        heading_outlined(ppr)
     }
 
     /// What stands in front of a paragraph that is in a list: `- `, `2. ` and so on.
@@ -533,10 +632,10 @@ impl Lists {
         let (mut list, mut level) = list_of(ppr);
         let mut style = val(ppr, "pStyle").map(str::to_string);
         for _ in 0..10 {
-            let Some((l, v, based_on)) = style.as_ref().and_then(|s| self.styles.get(s)) else { break };
-            list = list.or_else(|| l.clone());
-            level = level.or(*v);
-            style = based_on.clone();
+            let Some(known) = style.as_ref().and_then(|s| self.styles.get(s)) else { break };
+            list = list.or_else(|| known.list.clone());
+            level = level.or(known.level);
+            style = known.based_on.clone();
         }
         let (list, level) = (list?, level.unwrap_or(0).min(8));
         let (of, restarts) = self.lists.get(&list)?.clone();
@@ -672,6 +771,7 @@ mod tests {
         doc.pieces.iter().map(|p| match p {
             Piece::Text(t) | Piece::Link(t, _) => t.as_str(),
             Piece::Mark(_) => "",
+            Piece::Heading(level) => ["", "# ", "## ", "### "][usize::from(*level)],
         }).collect()
     }
 
@@ -783,6 +883,81 @@ mod tests {
         assert_eq!(plain(&read(&docx(&body, &[], &more)).unwrap()),
             "1. one\n  a) sub\n  b) sub\n2. two\n  a) sub\n- dot\n1. again\n- styled\nunknown\n");
         assert_eq!([number(28, "upperLetter"), number(1994, "lowerRoman"), number(4, "decimalZero")], ["BB", "mcmxciv", "04"]);
+    }
+
+    /// A paragraph with this style.
+    fn styled(style: &str, inner: &str) -> String {
+        p(&(format!(r#"<w:pPr><w:pStyle w:val="{style}"/></w:pPr>"#) + inner))
+    }
+
+    /// A paragraph style, with whatever else is in it.
+    fn style(id: &str, name: &str, inner: &str) -> String {
+        format!(r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{name}"/>{inner}</w:style>"#)
+    }
+
+    fn text_with_styles(body: &str, styles: &str) -> String {
+        plain(&read(&docx(body, &[], &[("word/styles.xml", "styles", styles)])).unwrap())
+    }
+
+    #[test]
+    fn headings_are_found_by_the_name_of_their_style() {
+        // The ids differ by program and language; the names are always the same.
+        let styles = [
+            style("Normal", "Normal", ""), style("Titel", "Title", ""), style("681", "Heading 1", ""),
+            style("berschrift2", "heading 2", ""), style("H3", "heading 3", ""), style("H6", "heading 6", ""),
+            style("Sub", "Subtitle", ""), style("Mine", "Chapter", r#"<w:basedOn w:val="berschrift2"/>"#),
+            style("Toc", "toc 1", r#"<w:basedOn w:val="Normal"/>"#),
+        ].concat();
+        let body: String = ["Titel", "681", "berschrift2", "H3", "H6", "Sub", "Mine", "Toc", "Normal"]
+            .iter().map(|id| styled(id, &r(id))).collect();
+        assert_eq!(text_with_styles(&body, &styles),
+            "# Titel\n# 681\n## berschrift2\n### H3\n### H6\n### Sub\n## Mine\nToc\nNormal\n");
+        // Without a list of styles, the usual ids still say it.
+        assert_eq!(text(&(styled("Heading2", &r("a")) + &styled("Title", &r("b")) + &styled("Quote", &r("c")))), "## a\n# b\nc\n");
+    }
+
+    #[test]
+    fn headings_are_found_by_their_outline_level() {
+        let level = |n: u8| format!(r#"<w:pPr><w:outlineLvl w:val="{n}"/></w:pPr>"#);
+        let styles = style("Part", "My part", &level(1)) + &style("Body", "My body", &level(9));
+        let body = styled("Part", &r("a")) + &styled("Body", &r("b")) + &p(&(level(0) + &r("c"))) + &p(&(level(9) + &r("d")));
+        assert_eq!(text_with_styles(&body, &styles), "## a\nb\n# c\nd\n");
+    }
+
+    #[test]
+    fn a_heading_is_one_line_with_words_on_it() {
+        let h = |inner: &str| styled("Heading1", inner);
+        let br = r#"<w:r><w:br/></w:r>"#;
+        let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
+        // An empty heading is just an empty line, and a picture is not a heading.
+        assert_eq!(text(&(h("") + &h(&r("  ")) + &h("<w:r><w:drawing><a:blip/></w:drawing></w:r>") + &p(&r("a")))), "\n  \n\na\n");
+        assert_eq!(text(&h(&(r("Long") + br + &r("title")))), "# Long title\n");
+        assert_eq!(text(&(p(&r("a")) + &h(&(page.to_string() + &r("  Next")))  + &p(&r("b")))), "a\n\n# Next\nb\n");
+        assert_eq!(text(&(h(&(r("End") + page)) + &p(&r("b")))), "# End\n\nb\n");
+        assert_eq!(text(&(h(&(r("See ") + &to_mark("m", "this") + br + &r("now"))))), "# See this now\n");
+        // The heading comes first, then the bookmark at it.
+        assert_eq!(pieces(&(mark("x") + &h(&(mark("y") + &r("Top"))))), vec![
+            Piece::Heading(1), Piece::Mark("x".into()), Piece::Mark("y".into()), Piece::Text("Top".into()), Piece::Text("\n".into()),
+        ]);
+    }
+
+    #[test]
+    fn headings_in_tables_stay_ordinary_cells() {
+        let cell = |t: &str| format!("<w:tc>{}</w:tc>", styled("Heading1", &r(t)));
+        let row = |cells: &[&str]| format!("<w:tbl><w:tr>{}</w:tr></w:tbl>", cells.iter().map(|t| cell(t)).collect::<String>());
+        assert_eq!(text(&(row(&["a", "b"]) + &row(&["framed"]))), "a\tb\n# framed\n");
+    }
+
+    #[test]
+    fn numbered_headings_keep_their_numbers() {
+        let lvl = |i: usize, text: &str| format!(r#"<w:lvl w:ilvl="{i}"><w:numFmt w:val="decimal"/><w:lvlText w:val="{text}"/></w:lvl>"#);
+        let numbering = format!(r#"<w:abstractNum w:abstractNumId="1">{}{}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>"#,
+            lvl(0, "%1."), lvl(1, "%1.%2"));
+        let list = |i: u8| format!(r#"<w:pPr><w:numPr><w:ilvl w:val="{i}"/><w:numId w:val="1"/></w:numPr></w:pPr>"#);
+        let styles = style("H1", "heading 1", &list(0)) + &style("H2", "heading 2", &list(1));
+        let body = styled("H1", &r("Soups")) + &styled("H2", &r("Tomato")) + &styled("H2", "") + &styled("H1", &r("Bread"));
+        let more = [("word/numbering.xml", "numbering", numbering.as_str()), ("word/styles.xml", "styles", styles.as_str())];
+        assert_eq!(plain(&read(&docx(&body, &[], &more)).unwrap()), "# 1. Soups\n## 1.1 Tomato\n## 1.2\n# 2. Bread\n");
     }
 
     #[test]

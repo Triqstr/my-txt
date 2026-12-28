@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.net.Uri;
@@ -56,7 +57,9 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Phone");
         setContentView(web);
-        web.loadUrl("file:///android_asset/index.html");
+        web.clearCache(true);
+        // build.sh puts the pages in a folder named after the version.
+        web.loadUrl("file:///android_asset/" + version() + "/index.html");
     }
 
     @Override
@@ -113,6 +116,14 @@ public class MainActivity extends Activity {
             return;
         }
         load(folder, true, true);
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e); // an app always finds itself
+        }
     }
 
     private SharedPreferences settings() {

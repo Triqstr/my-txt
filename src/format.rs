@@ -409,6 +409,165 @@ pub fn set_heading(text: &str, start: usize, end: usize, level: u8) -> Edited {
     new.write(new_a, new_b)
 }
 
+/// The marks that are left out of sight, in order: the `# ` of titles, `{size 24}`, `{/size}`
+/// `{#bookmarks}`, and what is around the words of a link. The `#` of a title without words
+/// yet is not one of them.
+pub fn marks(text: &str) -> Vec<(usize, usize)> {
+    let sizes = find_sizes(text);
+    let mut out: Vec<(usize, usize)> = sizes.iter().flat_map(|s| [(s.start, s.text), (s.text_end, s.end)]).collect();
+    out.extend(bookmarks::find(text).into_iter().map(|b| (b.start, b.end)));
+    out.extend(find_links(text).into_iter().flat_map(|l| [(l.start, l.words.0), (l.words.1, l.end)]));
+    out.sort_unstable();
+    let titles: Vec<(usize, usize)> = headings_after(text, &sizes)
+        .into_iter()
+        .filter(|h| past_marks(&out, h.text) < h.end)
+        .map(|h| (h.marker, h.text))
+        .collect();
+    out.extend(titles);
+    out.sort_unstable();
+    out
+}
+
+/// `pos`, or the end of the marks that start right there or that it is inside.
+fn past_marks(marks: &[(usize, usize)], mut pos: usize) -> usize {
+    let first = marks.partition_point(|&(_, end)| end <= pos);
+    for &(start, end) in &marks[first..] {
+        if start > pos {
+            break;
+        }
+        pos = end;
+    }
+    pos
+}
+
+/// `pos`, or the start of the marks that end right there or that it is inside.
+fn before_marks(marks: &[(usize, usize)], mut pos: usize) -> usize {
+    let last = marks.partition_point(|&(start, _)| start < pos);
+    for &(start, end) in marks[..last].iter().rev() {
+        if end < pos {
+            break;
+        }
+        pos = start;
+    }
+    pos
+}
+
+/// True if there is nothing but marks from `start` to `end`.
+pub fn only_marks(text: &str, start: usize, end: usize) -> bool {
+    past_marks(&marks(text), start) >= end
+}
+
+fn line_start(chars: &[char], pos: usize) -> usize {
+    chars[..pos].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1)
+}
+
+/// Where typed text goes when the cursor is at `pos` and marks are out of sight: never
+/// inside a mark or before the `#` of a title. Enter in front of the first word of a line
+/// goes in front of the line's marks, so they stay with the words.
+pub fn typing_position(text: &str, pos: usize, typed: &str) -> usize {
+    let marks = marks(text);
+    if typed == "\n" {
+        let chars: Vec<char> = text.chars().collect();
+        let start = line_start(&chars, pos.min(chars.len()));
+        if before_marks(&marks, pos) <= start {
+            return start;
+        }
+    }
+    let pos = marks.iter().find(|&&(start, end)| start < pos && pos < end).map_or(pos, |&(_, end)| end);
+    // Beside a link, not in it: that could make it a link to something else.
+    let pos = find_links(text).iter().fold(pos, |pos, l| {
+        if pos == l.words.0 { l.start } else if pos == l.words.1 { l.end } else { pos }
+    });
+    find_headings(text).iter().find(|h| h.start <= pos && pos < h.text).map_or(pos, |h| h.text)
+}
+
+/// What to delete, and what to put in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deletion {
+    pub start: usize,
+    pub end: usize,
+    pub put_back: String,
+}
+
+/// What deleting from `start` to `end` should do when marks are out of sight, with the
+/// cursor at `cursor`. `None`: nothing at all.
+///
+/// Backspace and Delete step over a mark to the letter behind it, and Backspace at the
+/// start of a title makes it normal text. Deleting words never leaves half a pair of
+/// size marks behind, or a `#` in the middle of a line.
+pub fn deletion(text: &str, start: usize, end: usize, cursor: usize) -> Option<Deletion> {
+    let chars: Vec<char> = text.chars().collect();
+    let marks = marks(text);
+    let sizes = find_sizes(text);
+    let headings = headings_after(text, &sizes);
+    let (mut a, mut b) = (start, end);
+
+    if past_marks(&marks, a) >= b {
+        // A key press that landed on a mark.
+        if cursor >= b {
+            let behind = before_marks(&marks, b);
+            if let Some(h) = headings.iter().find(|h| h.marker >= behind && h.marker < b) {
+                return Some(Deletion { start: h.marker, end: h.text, put_back: String::new() });
+            }
+            (a, b) = (behind.checked_sub(1)?, behind);
+        } else {
+            a = past_marks(&marks, a);
+            b = a + 1;
+            if b > chars.len() {
+                return None;
+            }
+        }
+    } else if !chars[a..b].contains(&'\n') {
+        // Words within a line: the marks around them stay.
+        a = past_marks(&marks, a);
+        b = before_marks(&marks, b);
+    } else {
+        for &(from, to) in &marks {
+            if from < a && a < to {
+                a = from;
+            }
+            if from < b && b < to {
+                b = to;
+            }
+        }
+        // From the first word of a line on: the line's own marks go too.
+        let line = line_start(&chars, a);
+        if before_marks(&marks, a) <= line {
+            a = line;
+        }
+    }
+    if chars[a..b].contains(&'\n') {
+        let line = line_start(&chars, b);
+        if a == line_start(&chars, a) {
+            // Whole lines: the next line keeps its marks.
+            if before_marks(&marks, b) <= line {
+                b = line;
+            }
+        } else if let Some(h) = headings.iter().find(|h| h.start <= b && b < h.text) {
+            b = h.text; // the title is joined to the line before it
+        }
+    }
+    // A link without words is no link: its marks go too.
+    let links = find_links(text);
+    for l in &links {
+        if a <= l.words.0 && l.words.1 <= b {
+            (a, b) = (a.min(l.start), b.max(l.end));
+        }
+    }
+    let mut left = Vec::new();
+    let pairs = sizes.iter().map(|s| [(s.start, s.text), (s.text_end, s.end)]);
+    for [open, close] in pairs.chain(links.iter().map(|l| [(l.start, l.words.0), (l.words.1, l.end)])) {
+        let opening = a <= open.0 && open.1 <= b;
+        let closing = a <= close.0 && close.1 <= b;
+        if opening != closing {
+            left.push(if opening { open } else { close });
+        }
+    }
+    left.sort_unstable();
+    let put_back = left.into_iter().flat_map(|(from, to)| &chars[from..to]).collect();
+    Some(Deletion { start: a, end: b, put_back })
+}
+
 /// The heading level of the line at `pos` (0: normal text).
 #[cfg(test)]
 fn level_at(text: &str, pos: usize) -> u8 {
@@ -569,6 +728,146 @@ mod tests {
     fn half_a_pair_of_markers_does_not_stop_a_size_from_working() {
         assert_eq!(size("|a {size 8}b {/size}c {size 9}d|", 24), "{size 24}|a b c d|{/size}");
         assert_eq!(size("{size 8}|b|", 24), "{size 8}{size 24}|b|{/size}");
+    }
+
+    #[test]
+    fn marks_are_the_hashes_the_sizes_and_the_bookmarks() {
+        assert_eq!(marks("# {#Top}Cake {size 24}x{/size}"), [(0, 2), (2, 8), (13, 22), (23, 30)]);
+        assert_eq!(marks("# "), [], "a title without words shows its #");
+        assert_eq!(marks("# {#Top}"), [(2, 8)]);
+        assert_eq!(marks("#tag {size 24}"), []);
+        assert_eq!(marks("[[#Top]] [[#Top|Up]] [[Page]]"), [(0, 3), (6, 8), (9, 16), (18, 20), (21, 23), (27, 29)]);
+    }
+
+    /// Types `typed` where `|` is, with the marks out of sight.
+    fn type_at(marked: &str, typed: &str) -> String {
+        let pos = marked.split('|').next().unwrap().chars().count();
+        let mut chars: Vec<char> = marked.replace('|', "").chars().collect();
+        let at = typing_position(&chars.iter().collect::<String>(), pos, typed);
+        chars.splice(at..at, typed.chars());
+        chars.into_iter().collect()
+    }
+
+    #[test]
+    fn typing_never_breaks_a_mark() {
+        assert_eq!(type_at("|# Title", "x"), "# xTitle");
+        assert_eq!(type_at("#| Title", "x"), "# xTitle");
+        assert_eq!(type_at("a {si|ze 24}b{/size}", "x"), "a {size 24}xb{/size}");
+        assert_eq!(type_at("a|b", "x"), "axb");
+        for before in ["|# {#Top}Title", "# |{#Top}Title", "# {#Top}|Title"] {
+            assert_eq!(type_at(before, "\n"), "\n# {#Top}Title", "{before}: Enter puts an empty line above");
+        }
+        assert_eq!(type_at("# Ti|tle", "\n"), "# Ti\ntle");
+    }
+
+    #[test]
+    fn typing_beside_a_link_does_not_change_it() {
+        let link = "[[#Cake]]";
+        let typed = |pos: usize| typing_position(&format!("a {link} b"), pos, "x");
+        assert_eq!([typed(2), typed(5), typed(6), typed(9), typed(11)], [2, 2, 6, 11, 11]);
+    }
+
+    #[test]
+    fn deleting_beside_and_in_a_link_keeps_it_a_link() {
+        let gone = |a: usize, b: usize, cursor: usize| {
+            let mut chars: Vec<char> = "a [[#Cake|Pie]] b".chars().collect();
+            if let Some(d) = deletion(&chars.iter().collect::<String>(), a, b, cursor) {
+                chars.splice(d.start..d.end, d.put_back.chars());
+            }
+            chars.into_iter().collect::<String>()
+        };
+        assert_eq!(gone(14, 15, 15), "a [[#Cake|Pi]] b", "Backspace behind the link");
+        assert_eq!(gone(2, 3, 2), "a [[#Cake|ie]] b", "Delete in front of it");
+        assert_eq!(gone(10, 13, 13), "a  b", "all its words");
+        assert_eq!(gone(12, 17, 12), "a [[#Cake|Pi]]", "from inside the link on");
+        assert_eq!(gone(0, 11, 0), "[[#Cake|ie]] b", "up to inside the link");
+    }
+
+    /// Deletes between two `|`, or with one `|` presses Backspace (`back`) or Delete there.
+    fn delete(marked: &str, back: bool) -> String {
+        let parts: Vec<&str> = marked.split('|').collect();
+        let text = parts.concat();
+        let at = parts[0].chars().count();
+        let (a, b, cursor) = match parts.get(2) {
+            Some(_) => (at, at + parts[1].chars().count(), at),
+            None if back => (at - 1, at, at),
+            None => (at, at + 1, at),
+        };
+        let mut chars: Vec<char> = text.chars().collect();
+        if let Some(d) = deletion(&text, a, b, cursor) {
+            chars.splice(d.start..d.end, d.put_back.chars());
+        }
+        chars.into_iter().collect()
+    }
+
+    #[test]
+    fn backspace_and_delete_step_over_marks() {
+        assert_eq!(delete("a {size 24}b{/size}|", true), "a {size 24}{/size}");
+        assert_eq!(delete("a {size 24}|b{/size}", true), "a{size 24}b{/size}");
+        assert_eq!(delete("a| {size 24}b{/size}", false), "a{size 24}b{/size}");
+        assert_eq!(delete("a |{size 24}b{/size}", false), "a {size 24}{/size}");
+        assert_eq!(delete("x {#Top}|y", true), "x{#Top}y");
+        assert_eq!(delete("{#Top}|y", true), "{#Top}y", "nothing in front of it");
+        assert_eq!(delete("y|{#Top}", false), "y{#Top}", "nothing behind it");
+        assert_eq!(delete("|# Title", false), "# itle");
+        assert_eq!(delete("ab|c", true), "ac");
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_a_title_makes_it_normal_text() {
+        assert_eq!(delete("a\n## |Title", true), "a\nTitle");
+        assert_eq!(delete("a\n# {#Top}|Title", true), "a\n{#Top}Title");
+    }
+
+    #[test]
+    fn joining_and_removing_lines_treats_titles_right() {
+        assert_eq!(delete("a\n|# Title", true), "aTitle");
+        assert_eq!(delete("a|\n# {#Top}Title", false), "a{#Top}Title");
+        assert_eq!(delete("a\n\n|# Title", true), "a\n# Title", "an empty line above goes, the title stays");
+        assert_eq!(delete("# {#Top}|Title\n|# Next", false), "# Next");
+        assert_eq!(delete("|a\n# |Next", false), "# Next");
+        assert_eq!(delete("a|b\n# T|itle", false), "aitle");
+    }
+
+    #[test]
+    fn replacing_the_words_of_a_title_keeps_the_title_and_its_bookmark() {
+        assert_eq!(delete("|# {#Top}Title|", false), "# {#Top}");
+        assert_eq!(delete("a |{size 24}big{/size}| b", false), "a {size 24}{/size} b");
+    }
+
+    #[test]
+    fn deleting_part_of_sized_words_keeps_the_pair_of_marks() {
+        assert_eq!(delete("a| b {size 24}c|d{/size}", false), "a{size 24}d{/size}");
+        assert_eq!(delete("{size 24}a|b{/size} c| d", false), "{size 24}a{/size} d");
+        assert_eq!(delete("{size 24}a|b{/size} {size 30}c|d{/size}", false), "{size 24}a{/size}{size 30}d{/size}");
+        assert_eq!(delete("a| {size 24}b{/size} |c", false), "ac");
+    }
+
+    /// Whatever is deleted in some awkward texts, no words outside it are lost and no mark comes into sight.
+    #[test]
+    fn deleting_never_brings_marks_into_sight() {
+        let seen = |text: &str| -> String {
+            let marks = marks(text);
+            text.chars().enumerate().filter(|(i, _)| !marks.iter().any(|&(a, b)| a <= *i && *i < b)).map(|(_, c)| c).collect()
+        };
+        for text in ["ab {size 20}c\nd{/size}\n# {#M}ef {size 9}g{/size}\n\n## h", "# a\n{#x}{#y}b\n{size 8}# c{/size}\nd",
+                     "a [[#Bc|de]]\n# [[Fg]] {size 9}h[[#i]]{/size}{#M}j"] {
+            let n = text.chars().count();
+            for a in 0..n {
+                for b in a + 1..=n {
+                    for cursor in [a, b] {
+                        let Some(d) = deletion(text, a, b, cursor) else { continue };
+                        let mut chars: Vec<char> = text.chars().collect();
+                        chars.splice(d.start..d.end, d.put_back.chars());
+                        let new: String = chars.into_iter().collect();
+                        let left = seen(&new);
+                        assert!(!left.contains(['{', '}', '[', ']']), "{text:?} {a}..{b} -> {new:?}");
+                        // A # may only be left as the start of a title that has no words now.
+                        assert!(left.lines().all(|l| !l.contains('#') || l.trim_matches(['#', ' ']).is_empty()), "{text:?} {a}..{b} -> {new:?}");
+                    }
+                }
+            }
+        }
     }
 
     /// Tries every highlight in some awkward texts: only markers may change, never the words.

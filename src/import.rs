@@ -1,5 +1,5 @@
 //! Importing files as pages: plain text files as they are, and Word documents
-//! (.docx, which Google Docs can make) with their bookmarks and links turned into My TXT's.
+//! (.docx, which Google Docs can make) with their headings, bookmarks and links turned into My TXT's.
 //!
 //! Bookmarks in a document have hidden names. In a page a bookmark needs a name you can
 //! read, so it is named after the words it stands in front of: a bookmark at the heading
@@ -8,12 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::bookmarks;
 use crate::docx::{self, Document, Piece, Target};
-use crate::storage::{join_id, link_text, page_name_for_file, page_title, Notebook};
-use crate::textfile;
+use crate::storage::{join_id, link_text, link_text_showing, page_name_for_file, page_title, LoadedPage, Notebook};
+use crate::textfile::{self, SaveOutcome};
 
 /// A file that was imported as a page.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -58,7 +59,8 @@ impl Notebook {
     /// The files themselves are not changed. The copy of a text file is exact, so its
     /// encoding is kept. An existing page is never replaced: if the name is taken, the
     /// new page gets a number. Links between Word documents work if the documents are
-    /// imported together.
+    /// imported together; [`Notebook::link_imported_pages`] makes the ones to and from
+    /// documents that were imported at another time.
     pub fn import_all(&self, parent: Option<&str>, files: &[PathBuf]) -> Vec<io::Result<Imported>> {
         // First read everything, so that links from one document to another can be made.
         let mut taken = HashSet::new();
@@ -82,7 +84,11 @@ impl Notebook {
                     used.extend(bookmarks::find(&text).into_iter().map(|b| b.name));
                 }
             }
-            Names::choose(&documents, used)
+            let mut wanted = HashSet::new();
+            for text in self.pages().unwrap_or_default().iter().filter_map(|p| self.read(p).ok()) {
+                wanted.extend(addresses(&text).into_iter().filter_map(|a| a.place));
+            }
+            Names::choose(&documents, used, wanted)
         };
         let mut number = 0;
         let mut out = Vec::new();
@@ -103,7 +109,80 @@ impl Notebook {
                 }
             });
         }
+        // The pages are saved. Without this list, only links that are made later get harder.
+        if let Err(e) = self.remember_places(&names) {
+            eprintln!("My TXT: could not write {PLACES_FILE}: {e}");
+        }
         out
+    }
+
+    /// Adds the bookmarks that were just imported to the list of places.
+    fn remember_places(&self, names: &Names) -> io::Result<()> {
+        let mut new: Vec<String> =
+            names.anywhere.iter().map(|(key, (name, _))| format!("{key}\t{name}\n")).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        new.sort();
+        let path = self.root().join(PLACES_FILE);
+        let old = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        textfile::write_bytes(&path, (old + &new.concat()).as_bytes())
+    }
+
+    /// Turns addresses of Google documents that an import left in the pages into links, when
+    /// the bookmark they go to is in the notes by now. So documents that link to each other
+    /// can be imported one by one, in any order. Gives the pages that changed, and how many
+    /// links each got.
+    pub fn link_imported_pages(&self) -> io::Result<HashMap<String, usize>> {
+        // Name in small letters -> how it is written, or `None` if two places have that name.
+        let mut there: HashMap<String, Option<String>> = HashMap::new();
+        for place in self.bookmarks()? {
+            let name = place.bookmark.name;
+            there.entry(name.to_lowercase()).and_modify(|n| *n = None).or_insert(Some(name));
+        }
+        let find = |name: &str| there.get(&name.to_lowercase()).cloned().flatten();
+        let list = fs::read_to_string(self.root().join(PLACES_FILE)).unwrap_or_default();
+        let mut known: HashMap<&str, String> = HashMap::new();
+        // The newest import comes last in the list, and counts.
+        for (key, name) in list.lines().filter_map(|l| l.split_once('\t')) {
+            if let Some(name) = find(name) {
+                known.insert(key, name);
+            }
+        }
+
+        let mut done = HashMap::new();
+        for page in self.pages()? {
+            let Ok(LoadedPage { text, encoding, bytes }) = self.load(&page) else { continue };
+            let mut out = String::new();
+            let mut at = 0;
+            let mut count = 0;
+            for a in addresses(&text) {
+                let Some(key) = &a.place else { continue };
+                // By the list; or a bookmark that has the code as its name, as versions up to
+                // 0.5.12 made them; or the one bookmark that is named like the link.
+                let words = &text[a.words.clone()];
+                let Some(name) = known.get(key.as_str()).cloned().or_else(|| find(key)).or_else(|| find(words)) else {
+                    continue;
+                };
+                out.push_str(&text[at..a.words.start]);
+                out.push_str(&link_text_showing(&name, words));
+                at = a.whole.end;
+                count += 1;
+            }
+            if count == 0 {
+                continue;
+            }
+            out.push_str(&text[at..]);
+            // If another program changes the page just now, it is left alone.
+            if let SaveOutcome::Saved { .. } = self.save(&page, &out, encoding, bytes.as_deref())? {
+                done.insert(page, count);
+            }
+        }
+        Ok(done)
     }
 
     fn add_page(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
@@ -128,6 +207,12 @@ impl Notebook {
                 ));
             }
         }
+        if file.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "it is a folder. Go into it in the file picker and select the files there",
+            ));
+        }
         let bytes = fs::read(file)?;
         let word = docx::looks_like_document(&bytes);
         let content = if word {
@@ -149,10 +234,58 @@ impl Notebook {
     }
 }
 
+/// The hidden file in the notes folder that says which Google Docs bookmark became which
+/// My TXT bookmark. A line is the code from Google Docs, a tab and the name.
+const PLACES_FILE: &str = ".imported-bookmarks";
+
+/// The address of a Google document in the text of a page. Positions count bytes.
+struct Address {
+    /// The address, with the ( ) around it.
+    whole: Range<usize>,
+    /// The words in front of it on its line, which an import takes from the link.
+    words: Range<usize>,
+    /// The [`key`] of the bookmark or heading it goes to, if it goes to one.
+    place: Option<String>,
+}
+
+/// Every address of a Google document that is written the way an import does: `words (address)`,
+/// or only the address.
+fn addresses(text: &str) -> Vec<Address> {
+    let mut out: Vec<Address> = Vec::new();
+    let mut from = 0;
+    while let Some(start) = text[from..].find("https://docs.google.com/document/").map(|p| from + p) {
+        let end = text[start..].find(|c: char| c.is_whitespace() || "()[]<>\"".contains(c)).map_or(text.len(), |p| start + p);
+        from = end;
+        let in_brackets = text[..start].ends_with('(') && text[end..].starts_with(')');
+        let whole = if in_brackets { start - 1..end + 1 } else { start..end };
+        let line = text[..whole.start].rfind(['\n', '\t', ']', '}']).map_or(0, |p| p + 1);
+        let line = out.last().map_or(line, |a| line.max(a.whole.end));
+        let before = &text[line..whole.start];
+        let words = before.trim().trim_start_matches(['#', '-', '•', '*', ' ']);
+        let words_end = line + before.trim_end().len();
+        let words = if in_brackets { words_end.saturating_sub(words.len()).max(line)..words_end } else { whole.start..whole.start };
+        out.push(Address { whole, words, place: google_place(&text[start..end]).flatten().map(str::to_string) });
+    }
+    out
+}
+
 /// True for bookmark names made up by a program, which mean nothing to a reader:
-/// `bookmark=id.x7k2`, `kix.3f9`, `_heading=h.gjdgxs`, `_Toc123`, `OLE_LINK1`.
+/// `bookmark=id.x7k2`, `kix.3f9`, `_heading=h.gjdgxs`, `_Toc123`, `OLE_LINK1`, `3rgka5wkwlx8`.
 fn is_code_name(raw: &str) -> bool {
-    raw.starts_with('_') || raw.contains('=') || ["id.", "kix.", "h.", "OLE_LINK"].iter().any(|p| raw.starts_with(p))
+    raw.starts_with('_')
+        || raw.contains('=')
+        || ["id.", "kix.", "h.", "OLE_LINK"].iter().any(|p| raw.starts_with(p))
+        || is_bare_code(raw)
+}
+
+/// True for a Google Docs code on its own, such as `3rgka5wkwlx8`, which is what is left when
+/// another program has taken the `id.` off: one row of small letters with digits in between.
+fn is_bare_code(raw: &str) -> bool {
+    let only_small = raw.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let digit_inside = raw
+        .trim_matches(|c: char| c.is_ascii_digit())
+        .contains(|c: char| c.is_ascii_digit());
+    (9..=16).contains(&raw.len()) && only_small && digit_inside
 }
 
 /// True for places programs mark by themselves, such as every heading. They are only
@@ -177,7 +310,9 @@ fn google_place(url: &str) -> Option<Option<&str>> {
         return None;
     }
     let place = rest.split_once('#').map(|(_, p)| p);
-    Some(place.filter(|p| p.starts_with("bookmark=") || p.starts_with("heading=")).map(key))
+    // In some addresses the = is written as %3D.
+    let place = place.and_then(|p| p.strip_prefix("bookmark").or_else(|| p.strip_prefix("heading")));
+    Some(place.and_then(|p| ["=", "%3D", "%3d"].iter().find_map(|sign| p.strip_prefix(sign))).map(key))
 }
 
 /// The start of `text` as a bookmark name, cut after a whole word.
@@ -197,28 +332,39 @@ fn name_from(text: &str) -> Option<String> {
     name.chars().any(char::is_alphanumeric).then(|| bookmarks::valid_name(name).ok()).flatten()
 }
 
+/// True for the names Google Docs and browsers give to a second one of the same document:
+/// "Copy of Cake" and "Cake (1)".
+fn looks_like_a_copy(title: &str) -> bool {
+    let number = title.strip_suffix(')').and_then(|t| t.rsplit_once('(')).map(|(_, n)| n);
+    title.to_lowercase().starts_with("copy of ")
+        || number.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// The names given to the bookmarks of the Word documents that are imported together.
 #[derive(Default)]
 struct Names {
     /// For each document: a bookmark's raw name -> its name in the page.
     places: Vec<HashMap<String, String>>,
-    /// [`key`] -> the name in the page, or `None` if two documents have it, as copies
-    /// of a document do.
-    anywhere: HashMap<String, Option<String>>,
+    /// [`key`] -> the name in the page, and whether that page looks like a copy. A copy of a
+    /// Google document has the same keys as the original; links go to the original.
+    anywhere: HashMap<String, (String, bool)>,
     /// Document name -> page name, or `None` if there are two with this name.
     pages: HashMap<String, Option<String>>,
 }
 
 impl Names {
-    fn choose(documents: &[(&Plan, &Document)], used: Vec<String>) -> Self {
+    /// `used` holds the bookmark names there are already, and `wanted_anywhere` the [`key`]s that
+    /// pages there are already have an address of.
+    fn choose(documents: &[(&Plan, &Document)], used: Vec<String>, mut wanted_anywhere: HashSet<String>) -> Self {
         let mut used: HashSet<String> = used.iter().map(|n| n.to_lowercase()).collect();
-        let mut wanted_anywhere = HashSet::new();
         for (_, doc) in documents {
             for piece in &doc.pieces {
                 match piece {
                     // Bookmarks that were typed into the document as {#Name}.
                     Piece::Text(t) => used.extend(bookmarks::find(t).into_iter().map(|b| b.name.to_lowercase())),
-                    Piece::Link(_, Target::Url(url)) => wanted_anywhere.extend(google_place(url).flatten()),
+                    Piece::Link(_, Target::Url(url)) => {
+                        wanted_anywhere.extend(google_place(url).flatten().map(str::to_string))
+                    }
                     _ => {}
                 }
             }
@@ -226,6 +372,7 @@ impl Names {
         let mut out = Self::default();
         for (plan, doc) in documents {
             let page = page_title(&plan.page.id).to_string();
+            let copy = looks_like_a_copy(&plan.title);
             out.pages.entry(plan.title.to_lowercase()).and_modify(|p| *p = None).or_insert(Some(page));
 
             let mut wanted: HashMap<&str, &str> = HashMap::new(); // key -> words of the first link to it
@@ -266,12 +413,12 @@ impl Names {
                         names.insert(mark.to_string(), name.clone());
                         out.anywhere
                             .entry(key(mark).to_string())
-                            .and_modify(|other| {
-                                if other.as_deref() != Some(name.as_str()) {
-                                    *other = None;
+                            .and_modify(|first| {
+                                if first.1 && !copy {
+                                    *first = (name.clone(), copy);
                                 }
                             })
-                            .or_insert(Some(name.clone()));
+                            .or_insert((name.clone(), copy));
                     }
                 }
                 i += marks.len();
@@ -293,7 +440,7 @@ impl Names {
         match target {
             Target::Place(raw) => self.place(number, raw).map(|n| bookmarks::link_name(n)),
             Target::Url(url) => match google_place(url)? {
-                Some(place) => self.anywhere.get(place)?.as_ref().map(|n| bookmarks::link_name(n)),
+                Some(place) => self.anywhere.get(place).map(|(n, _)| bookmarks::link_name(n)),
                 // The address doesn't say which file it is, but Google Docs normally
                 // shows the other document's name as the words of the link.
                 None => self.pages.get(&text.trim().to_lowercase())?.clone(),
@@ -320,6 +467,12 @@ impl Names {
                         last_link = None;
                     }
                     last_mark = None;
+                }
+                Piece::Heading(level) => {
+                    out.push_str(&"#".repeat(usize::from(*level)));
+                    out.push(' ');
+                    last_mark = None;
+                    last_link = None;
                 }
                 Piece::Mark(raw) => {
                     let name = self.places[number].get(raw);
@@ -348,13 +501,20 @@ impl Names {
                     out.push_str(words);
                     match self.link(number, words, target) {
                         Some(name) => {
-                            // Don't say the same thing twice.
-                            if words.to_lowercase() == name.trim_start_matches('#').to_lowercase() {
+                            let bookmark = bookmarks::linked_bookmark(&name).filter(|_| !words.contains('\n'));
+                            if let Some(bookmark) = bookmark {
+                                // The words of the link are what is shown for it.
                                 out.truncate(out.len() - words.len());
-                            } else if !words.is_empty() {
-                                out.push(' ');
+                                out.push_str(&link_text_showing(bookmark, words));
+                            } else {
+                                // Don't say the same thing twice.
+                                if words.to_lowercase() == name.trim_start_matches('#').to_lowercase() {
+                                    out.truncate(out.len() - words.len());
+                                } else if !words.is_empty() {
+                                    out.push(' ');
+                                }
+                                out.push_str(&link_text(&name));
                             }
-                            out.push_str(&link_text(&name));
                             page.links += 1;
                         }
                         None => match target {
@@ -452,8 +612,162 @@ mod tests {
             p(&(r("Back to ") + &to_mark("bookmark=id.x7k2", "Oven times"))),
         ].concat();
         let (text, done) = page_of(&body, &[]);
-        assert_eq!(text, "My recipes\nSee the times [[#Oven times]] first.\n{#Oven times}Oven times:\nBack to [[#Oven times]]\n");
+        assert_eq!(text, "My recipes\nSee [[#Oven times|the times]] first.\n{#Oven times}Oven times:\nBack to [[#Oven times]]\n");
         assert_eq!((done.id.as_str(), done.bookmarks, done.links, done.lost_links), ("Doc", 1, 2, 0));
+    }
+
+    #[test]
+    fn a_bare_google_code_is_not_used_as_a_name() {
+        let body = p(&(mark("3rgka5wkwlx8") + &r("Chocolate Cake"))) + &p(&to_mark("3rgka5wkwlx8", "the cake"));
+        assert_eq!(page_of(&body, &[]).0, "{#Chocolate Cake}Chocolate Cake\n[[#Chocolate Cake|the cake]]\n");
+        for code in ["3rgka5wkwlx8", "x7k2m9q4z1ab", "k1x2y3z4w5"] {
+            assert!(is_code_name(code), "{code}");
+        }
+        for name in ["chapter2024", "2024recipes", "Oven_times", "chocolatecake", "step2b", "Part1ofthebook"] {
+            assert!(!is_code_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn documents_with_bare_google_codes_still_link_to_each_other() {
+        let (dir, nb) = notebook();
+        let url = "https://docs.google.com/document/d/1AbC/edit#bookmark=id.3rgka5wkwlx8";
+        let a = save(&dir, "A.docx", &docx(&p(&to_url("r1", "cake")), &[("r1", url)], &[]));
+        let b = save(&dir, "B.docx", &docx(&p(&(mark("3rgka5wkwlx8") + &r("Chocolate Cake"))), &[], &[]));
+        nb.import_all(None, &[a, b]);
+        assert_eq!(nb.read("A").unwrap(), "[[#Chocolate Cake|cake]]\n");
+    }
+
+    const CONTENTS: [(&str, &str); 2] = [
+        ("r1", "https://docs.google.com/document/d/1LKl/edit?tab=t.0#bookmark=id.3rgka5wkwlx8"),
+        ("r2", "https://docs.google.com/document/d/1KYq/edit?tab=t.0#bookmark=id.porx7v8tlj3c"),
+    ];
+
+    /// A table of contents and the two recipes it links to, as John's Google Docs have them.
+    fn cookbook(dir: &tempfile::TempDir) -> [PathBuf; 3] {
+        let contents = p(&to_url("r1", "Chocolate Cake")) + &p(&(to_url("r2", "No Churn") + &r(" is easy")));
+        let recipe = |code: &str, name: &str| docx(&p(&(mark(code) + &r(name))), &[], &[]);
+        [
+            save(dir, "Contents.docx", &docx(&contents, &CONTENTS, &[])),
+            save(dir, "Cake.docx", &recipe("3rgka5wkwlx8", "Chocolate Cake")),
+            save(dir, "Ice.docx", &recipe("bookmark=id.porx7v8tlj3c", "Ice Cream No Churn")),
+        ]
+    }
+    const LINKED: &str = "[[#Chocolate Cake]]\n[[#Ice Cream No Churn|No Churn]] is easy\n";
+
+    #[test]
+    fn a_table_of_contents_works_in_any_order_of_importing() {
+        for order in [[0, 1, 2], [1, 2, 0], [1, 0, 2]] {
+            let (dir, nb) = notebook();
+            let files = cookbook(&dir);
+            for i in order {
+                nb.import(None, &files[i]).unwrap();
+                nb.link_imported_pages().unwrap();
+            }
+            assert_eq!(nb.read("Contents").unwrap(), LINKED, "{order:?}");
+        }
+        let (dir, nb) = notebook();
+        nb.import_all(None, &cookbook(&dir));
+        assert_eq!(nb.read("Contents").unwrap(), LINKED, "together");
+        assert!(nb.link_imported_pages().unwrap().is_empty(), "nothing left to do");
+    }
+
+    #[test]
+    fn a_folder_or_a_bad_file_in_the_middle_does_not_stop_the_others() {
+        let (dir, nb) = notebook();
+        let [contents, cake, ice] = cookbook(&dir);
+        let folder = dir.path().join("Recipes");
+        fs::create_dir(&folder).unwrap();
+        let bad = save(&dir, "Bad.docx", b"PK\x03\x04 not really");
+        let done = nb.import_all(None, &[folder, contents, bad, cake, ice]);
+        assert!(done[0].as_ref().unwrap_err().to_string().contains("it is a folder"));
+        assert_eq!(done.iter().map(Result::is_ok).collect::<Vec<_>>(), [false, true, false, true, true]);
+        assert_eq!(nb.read("Contents").unwrap(), LINKED);
+    }
+
+    #[test]
+    fn links_go_to_the_original_when_a_copy_of_it_is_imported_too() {
+        for copy in ["Copy of Cake.docx", "Cake (1).docx"] {
+            let (dir, nb) = notebook();
+            let [contents, cake, ice] = cookbook(&dir);
+            let twin = dir.path().join(copy);
+            fs::copy(&cake, &twin).unwrap();
+            nb.import_all(None, &[twin.clone(), contents.clone(), cake, ice.clone()]);
+            let text = nb.read("Contents").unwrap();
+            let name = text.split("[[#").nth(1).unwrap().split(['|', ']']).next().unwrap();
+            assert!(nb.read("Cake").unwrap().contains(&format!("{{#{name}}}")), "{copy}: {text}");
+
+            let (_d, nb) = notebook();
+            nb.import_all(None, &[twin, contents, ice]);
+            assert_eq!(nb.read("Contents").unwrap(), LINKED, "only the copy is there");
+        }
+    }
+
+    #[test]
+    fn pages_imported_by_older_versions_are_linked_too() {
+        let (_d, nb) = notebook();
+        let line = |words: &str, i: usize| format!("- {words} ({})\n", CONTENTS[i].1);
+        // 0.5.12 named bookmarks by their code; 0.5.13 by the words, without a list of codes.
+        nb.write("Cake", "# {#3rgka5wkwlx8}Chocolate Cake").unwrap();
+        nb.write("Ice", "# {#Ice Cream No Churn}Ice Cream No Churn").unwrap();
+        nb.write("Contents", &(line("Chocolate Cake", 0) + &line("Ice Cream No Churn", 1))).unwrap();
+        assert_eq!(nb.link_imported_pages().unwrap(), HashMap::from([("Contents".to_string(), 2)]));
+        assert_eq!(nb.read("Contents").unwrap(), "- [[#3rgka5wkwlx8|Chocolate Cake]]\n- [[#Ice Cream No Churn]]\n");
+    }
+
+    #[test]
+    fn only_the_words_of_an_address_become_the_link() {
+        let (_d, nb) = notebook();
+        let url = CONTENTS[0].1;
+        nb.write("Cake", "{#3rgka5wkwlx8}Cake").unwrap();
+        nb.write("Contents", &format!("[[#A]] Old ({url})\n# {{#Top}}Best ({url}) x ({url})\n{url}")).unwrap();
+        nb.link_imported_pages().unwrap();
+        let link = |words: &str| format!("[[#3rgka5wkwlx8{words}]]");
+        let want = format!("[[#A]] {}\n# {{#Top}}{} {}\n{}", link("|Old"), link("|Best"), link("|x"), link(""));
+        assert_eq!(nb.read("Contents").unwrap(), want);
+    }
+
+    #[test]
+    fn addresses_that_lead_nowhere_in_the_notes_stay_as_they_are() {
+        let (_d, nb) = notebook();
+        let text = format!(
+            "Other cake ({})\nTwin ({})\nCake (https://docs.google.com/document/d/1LKl/edit)\nCake (https://example.com/#bookmark=id.x)\n",
+            CONTENTS[0].1, CONTENTS[1].1
+        );
+        nb.write("Contents", &text).unwrap();
+        nb.write("A", "{#Cake} {#Twin}").unwrap();
+        nb.write("B", "{#Twin}").unwrap();
+        assert!(nb.link_imported_pages().unwrap().is_empty());
+        assert_eq!(nb.read("Contents").unwrap(), text);
+    }
+
+    #[test]
+    fn after_importing_again_and_deleting_the_old_page_links_go_to_the_new_one() {
+        let (dir, nb) = notebook();
+        let files = cookbook(&dir);
+        nb.import(None, &files[1]).unwrap();
+        nb.import(None, &files[1]).unwrap();
+        nb.import(None, &files[0]).unwrap();
+        nb.link_imported_pages().unwrap();
+        assert!(nb.read("Contents").unwrap().starts_with("[[#Chocolate Cake (2)|Chocolate Cake]]\n"));
+
+        let (dir, nb) = notebook();
+        let files = cookbook(&dir);
+        nb.import(None, &files[1]).unwrap();
+        nb.import(None, &files[1]).unwrap();
+        nb.delete("Cake (2)").unwrap();
+        nb.import(None, &files[0]).unwrap();
+        nb.link_imported_pages().unwrap();
+        assert!(nb.read("Contents").unwrap().starts_with("[[#Chocolate Cake]]\n"));
+    }
+
+    #[test]
+    fn a_heading_gets_its_bookmark_when_an_older_page_links_to_it() {
+        let (dir, nb) = notebook();
+        nb.write("Contents", "Rolls (https://docs.google.com/document/d/1/edit#heading%3Dh.q9w8)").unwrap();
+        nb.import(None, &save(&dir, "Bread.docx", &docx(&p(&(mark("_heading=h.q9w8") + &r("Bread rolls"))), &[], &[]))).unwrap();
+        nb.link_imported_pages().unwrap();
+        assert_eq!(nb.read("Contents").unwrap(), "[[#Bread rolls|Rolls]]");
     }
 
     #[test]
@@ -463,7 +777,7 @@ mod tests {
         let body = p(&(mark("id.a1b2c3") + &r("Oven times"))) + &p(&to_mark("id.a1b2c3", "go"));
         let id = nb.import(Some("Home"), &save(&dir, "Bread.docx", &docx(&body, &[], &[]))).unwrap().id;
         assert_eq!(id, "Home/Bread");
-        assert_eq!(nb.read(&id).unwrap(), "{#Oven times (2)}Oven times\ngo [[#Oven times (2)]]\n");
+        assert_eq!(nb.read(&id).unwrap(), "{#Oven times (2)}Oven times\n[[#Oven times (2)|go]]\n");
         let link = &crate::storage::find_links(&nb.read(&id).unwrap())[0].name.clone();
         let place = nb.find_bookmark(&id, bookmarks::linked_bookmark(link).unwrap()).unwrap().unwrap();
         assert_eq!((place.page.as_str(), place.bookmark.start), ("Home/Bread", 0));
@@ -481,7 +795,7 @@ mod tests {
         let b = docx(&(p(&(mark("bookmark=id.x7k2") + &r("Oven times"))) + &p(&(mark("_q9w8") + &r("Rolls")))), &[], &[]);
         let files = [save(&dir, "A.docx", &a), save(&dir, "Bread book.docx", &b)];
         let done: Vec<_> = nb.import_all(None, &files).into_iter().map(Result::unwrap).collect();
-        assert_eq!(nb.read("A").unwrap(), "times [[#Oven times]], [[Bread book]], heading [[#Rolls]]\n");
+        assert_eq!(nb.read("A").unwrap(), "[[#Oven times|times]], [[Bread book]], [[#Rolls|heading]]\n");
         assert_eq!(nb.read("Bread book").unwrap(), "{#Oven times}Oven times\n{#Rolls}Rolls\n");
         assert_eq!((done[0].links, done[0].lost_links, done[1].bookmarks), (3, 0, 2));
 
@@ -492,13 +806,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bookmark_that_two_documents_have_is_not_guessed() {
+    fn a_link_to_a_bookmark_that_two_documents_have_goes_to_the_first() {
         let (dir, nb) = notebook();
         let copy = docx(&p(&(mark("id.x7k2") + &r("Same"))), &[], &[]);
         let from = docx(&p(&to_url("r1", "go")), &[("r1", "https://docs.google.com/document/d/1/edit#bookmark=id.x7k2")], &[]);
         let files = [save(&dir, "One.docx", &copy), save(&dir, "Two.docx", &copy), save(&dir, "From.docx", &from)];
         let done: Vec<_> = nb.import_all(None, &files).into_iter().map(Result::unwrap).collect();
-        assert_eq!((done[2].links, done[2].lost_links), (0, 1));
+        assert_eq!((done[2].links, done[2].lost_links), (1, 0));
+        assert_eq!(nb.read("From").unwrap(), "[[#Same|go]]\n");
         assert_eq!(nb.read("Two").unwrap(), "{#Same (2)}Same\n");
     }
 
@@ -518,7 +833,7 @@ mod tests {
         let body = p(&(to_mark("Oven_times", "to the oven") + &r(" or ") + reference))
             + &p(&(start.to_string() + &r("220 degrees") + r#"<w:bookmarkEnd w:id="1"/>"#));
         let (text, done) = page_of(&body, &[]);
-        assert_eq!(text, "to the oven [[#Oven times]] or 220 degrees [[#Oven times]]\n{#Oven times}220 degrees\n");
+        assert_eq!(text, "[[#Oven times|to the oven]] or [[#Oven times|220 degrees]]\n{#Oven times}220 degrees\n");
         assert_eq!((done.bookmarks, done.links, done.lost_links), (1, 2, 0));
     }
 
@@ -527,6 +842,24 @@ mod tests {
         let line = |t: &str, page: &str| p(&(to_mark("_h1", t) + &r("\t") + &to_mark("_h1", page)));
         let body = line("Soups", "3") + &p(&to_mark("_h1", "Soups\t3")) + &p(&(mark("_h1") + &r("Soups")));
         assert_eq!(page_of(&body, &[]).0, "[[#Soups]]\n[[#Soups]]\n{#Soups}Soups\n");
+    }
+
+    #[test]
+    fn headings_become_titles_that_links_still_find() {
+        let h = |n: u8, inner: &str| p(&(format!(r#"<w:pPr><w:pStyle w:val="Heading{n}"/></w:pPr>"#) + inner));
+        let body = [
+            p(&to_mark("_h1", "Soups")),
+            h(1, &(mark("_h1") + &r("Soups"))),
+            p(&(mark("id.a") + &r(""))), // names itself after the heading below it, without its #
+            h(2, &r("Tomato")),
+            p(&to_mark("id.a", "back")),
+            h(4, &(r("More ") + &to_mark("_h1", "soup"))),
+        ].concat();
+        let (text, done) = page_of(&body, &[]);
+        assert_eq!(text, "[[#Soups]]\n# {#Soups}Soups\n{#Tomato}\n## Tomato\n[[#Tomato|back]]\n### More [[#Soups|soup]]\n");
+        assert_eq!((done.bookmarks, done.links), (2, 3));
+        let found: Vec<u8> = crate::format::find_headings(&text).iter().map(|h| h.level).collect();
+        assert_eq!(found, [1, 2, 3]);
     }
 
     #[test]
@@ -562,7 +895,7 @@ mod tests {
     fn two_bookmarks_at_one_place_become_one() {
         let body = p(&(mark("_h1") + &mark("id.a") + &r("Top"))) + &p(&(to_mark("_h1", "x") + &r(" ") + &to_mark("id.a", "y")));
         let (text, done) = page_of(&body, &[]);
-        assert_eq!((text.as_str(), done.bookmarks), ("{#Top}Top\nx [[#Top]] y [[#Top]]\n", 1));
+        assert_eq!((text.as_str(), done.bookmarks), ("{#Top}Top\n[[#Top|x]] [[#Top|y]]\n", 1));
     }
 
     #[test]

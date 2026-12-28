@@ -50,8 +50,8 @@ pub fn valid_name(name: &str) -> io::Result<String> {
     if name.is_empty() {
         return bad("The bookmark name is empty");
     }
-    if name.contains(['{', '}', '[', ']', '/', '\\']) || name.chars().any(char::is_control) {
-        return bad("A bookmark name can't contain { } [ ] / or \\");
+    if name.contains(['{', '}', '[', ']', '/', '\\', '|']) || name.chars().any(char::is_control) {
+        return bad("A bookmark name can't contain { } [ ] / | or \\");
     }
     // The name has to fit in a [[link]], which has the same limits as a page name.
     if valid_page_name(&link_name(name)).is_err() {
@@ -65,7 +65,7 @@ pub fn suggested_name(highlighted: &str) -> String {
     let line = highlighted.trim().lines().next().unwrap_or("");
     let clean: String = line
         .chars()
-        .map(|c| if "{}[]/\\".contains(c) || c.is_control() { ' ' } else { c })
+        .map(|c| if "{}[]/\\|".contains(c) || c.is_control() { ' ' } else { c })
         .take(60)
         .collect();
     let words: Vec<&str> = clean.split_whitespace().collect();

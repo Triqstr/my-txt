@@ -61,6 +61,10 @@ struct Ui {
     bookmark_tag: gtk::TextTag,
     /// Small and gray, for the `#` of a title and for {size 24} and {/size}.
     marker_tag: gtk::TextTag,
+    /// Takes marks out of sight. They stay in the text.
+    hidden_tag: gtk::TextTag,
+    /// True while My TXT itself changes the text (also for Undo), so that is done exactly as asked.
+    own_edit: Cell<bool>,
     /// The looks of titles, headings and small headings: for the whole line (bold, with
     /// some room above it), and for its words (bigger).
     heading_tags: [(gtk::TextTag, gtk::TextTag); 3],
@@ -300,6 +304,9 @@ fn build_window(app: &gtk::Application) {
     title_menu.append(Some("Heading"), Some("win.heading"));
     title_menu.append(Some("Small heading"), Some("win.small-heading"));
     title_menu.append(Some("Normal text"), Some("win.normal-text"));
+    let marks_section = gio::Menu::new();
+    marks_section.append(Some("Show or hide marks"), Some("win.show-marks"));
+    title_menu.append_section(None, &marks_section);
     title_button.set_menu_model(Some(&title_menu));
     let size_menu = gio::Menu::new();
     let step_section = gio::Menu::new();
@@ -358,6 +365,8 @@ fn build_window(app: &gtk::Application) {
     });
     let marker_tag = gtk::TextTag::builder().name("marker").foreground("#8a8f98").scale(0.6).weight(400).build();
     buffer.tag_table().add(&marker_tag);
+    let hidden_tag = gtk::TextTag::builder().name("hidden").invisible(true).build();
+    buffer.tag_table().add(&hidden_tag);
     let spell_tag = gtk::TextTag::builder()
         .name("misspelled")
         .underline(pango::Underline::Error)
@@ -419,6 +428,8 @@ fn build_window(app: &gtk::Application) {
         link_tag,
         bookmark_tag,
         marker_tag,
+        hidden_tag,
+        own_edit: Cell::new(false),
         heading_tags,
         spell_tag,
         speller: RefCell::new(None),
@@ -496,6 +507,43 @@ fn build_window(app: &gtk::Application) {
         });
     }
 
+    // While marks are out of sight, typing and deleting must not break them.
+    // These run before GTK changes the text.
+    {
+        let ui = ui.clone();
+        buffer.connect_local("insert-text", false, move |args| {
+            let iter = args[1].get::<gtk::TextIter>().expect("insert-text has a place");
+            let typed = args[2].get::<&str>().expect("insert-text has a text");
+            if let Some(place) = ui.keep_marks_typing(&iter, typed) {
+                set_iter_of_signal(&args[1], &place);
+            }
+            None
+        });
+    }
+    {
+        let ui = ui.clone();
+        buffer.connect_local("delete-range", false, move |args| {
+            let start = args[1].get::<gtk::TextIter>().expect("delete-range has a start");
+            let end = args[2].get::<gtk::TextIter>().expect("delete-range has an end");
+            if let Some(now) = ui.keep_marks_deleting(&start, &end) {
+                // GTK goes on with both, so they have to be places in the text as it is now.
+                set_iter_of_signal(&args[1], &now);
+                set_iter_of_signal(&args[2], &now);
+            }
+            None
+        });
+    }
+    // Undo and Redo put back exactly what was there.
+    for signal in ["undo", "redo"] {
+        for (after, busy) in [(false, true), (true, false)] {
+            let ui = ui.clone();
+            buffer.connect_local(signal, after, move |_| {
+                ui.own_edit.set(busy);
+                None
+            });
+        }
+    }
+
     // Clicking a [[link]] opens that page.
     {
         let ui = ui.clone();
@@ -532,6 +580,11 @@ fn build_window(app: &gtk::Application) {
             let mods = gesture.current_event_state();
             let ctrl = mods.contains(gtk::gdk::ModifierType::CONTROL_MASK);
             let alt = mods.contains(gtk::gdk::ModifierType::ALT_MASK);
+            let (_, by) = ui.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+            if ui.not_laid_out(by) {
+                gesture.set_state(gtk::EventSequenceState::Claimed); // so GTK doesn't look there either
+                return;
+            }
             let iter = ui.iter_at_click(x, y);
             if ctrl == alt {
                 // A plain click (or one with Shift): remember it as the mark.
@@ -804,6 +857,13 @@ fn build_window(app: &gtk::Application) {
     }
     {
         let ui = ui.clone();
+        add_action("show-marks", &["<Control>m"], Box::new(move || {
+            let show = !ui.settings.borrow().show_marks;
+            ui.show_marks(show);
+        }));
+    }
+    {
+        let ui = ui.clone();
         add_action("text-bigger", &["<Control>greater"], Box::new(move || ui.step_text_size(true)));
     }
     {
@@ -970,6 +1030,19 @@ fn build_window(app: &gtk::Application) {
     window.present();
     ui.text_view.grab_focus();
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
+}
+
+/// Moves the place that GTK passed to an insert-text or delete-range signal.
+/// The Rust wrapper only hands out copies of it.
+fn set_iter_of_signal(arg: &glib::Value, place: &gtk::TextIter) {
+    use glib::translate::ToGlibPtr;
+    assert!(arg.is::<gtk::TextIter>());
+    // SAFETY: the value holds a pointer to GTK's own iter, which lives as long as the
+    // signal, and GTK expects handlers that change the text to set it.
+    unsafe {
+        let iter = glib::gobject_ffi::g_value_get_boxed(arg.to_glib_none().0);
+        gtk::ffi::gtk_text_iter_assign(iter.cast(), place.to_glib_none().0);
+    }
 }
 
 /// Scrolls a list so its picked row is in view (after a moment, once the rows have their size).
@@ -1578,8 +1651,10 @@ impl Ui {
         }
     }
 
+    /// All the text, with the marks that are out of sight. (GTK leaves those out when the
+    /// last argument of `text` is false, so that must never be used for saving.)
     fn editor_text(&self) -> String {
-        self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false).to_string()
+        self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), true).to_string()
     }
 
     /// Saves the current page if it has changes. Returns false if it was not saved:
@@ -1849,7 +1924,7 @@ impl Ui {
         self.buffer.remove_tag(&self.spell_tag, &start, &end);
         let speller = self.speller.borrow();
         let Some(sp) = speller.as_ref() else { return };
-        let text = self.buffer.text(&start, &end, false);
+        let text = self.buffer.text(&start, &end, true);
         for w in sp.misspelled(&text) {
             let a = self.buffer.iter_at_offset(w.start as i32);
             let b = self.buffer.iter_at_offset(w.end as i32);
@@ -1865,12 +1940,12 @@ impl Ui {
         let speller = self.speller.borrow();
         let Some(sp) = speller.as_ref() else { return };
         let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let Some(iter) = self.text_view.iter_at_location(bx, by) else { return };
+        let Some(iter) = self.text_at(bx, by) else { return };
         if !iter.has_tag(&self.spell_tag) {
             return;
         }
         let offset = iter.offset() as usize;
-        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), true);
         let Some(word) = spell::words(&text).into_iter().find(|w| w.start <= offset && offset < w.end) else {
             return;
         };
@@ -1898,12 +1973,14 @@ impl Ui {
         let Some((start, end, word)) = self.spell_target.borrow_mut().take() else { return };
         let mut a = self.buffer.iter_at_offset(start);
         let mut b = self.buffer.iter_at_offset(end);
-        if self.buffer.text(&a, &b, false) != word {
+        if self.buffer.text(&a, &b, true) != word {
             return; // the text changed since the menu opened
         }
         self.buffer.begin_user_action();
+        self.own_edit.set(true);
         self.buffer.delete(&mut a, &mut b);
         self.buffer.insert(&mut a, replacement);
+        self.own_edit.set(false);
         self.buffer.end_user_action();
     }
 
@@ -1926,7 +2003,7 @@ impl Ui {
         let (start, end) = self.buffer.bounds();
         self.buffer.remove_tag(&self.link_tag, &start, &end);
         self.buffer.remove_tag(&self.bookmark_tag, &start, &end);
-        let text = self.buffer.text(&start, &end, false);
+        let text = self.buffer.text(&start, &end, true);
         for link in storage::find_links(&text) {
             let a = self.buffer.iter_at_offset(link.start as i32);
             let b = self.buffer.iter_at_offset(link.end as i32);
@@ -1951,6 +2028,8 @@ impl Ui {
         markers.extend(headings.iter().filter(|h| h.text < h.end).map(|h| (h.marker, h.text)));
         markers.sort_unstable();
         self.set_tagged(&self.marker_tag, &markers);
+        let hidden = if self.marks_hidden() { format::marks(&text) } else { Vec::new() };
+        self.set_tagged(&self.hidden_tag, &hidden);
 
         // The words of a heading, without the parts that have a size of their own.
         let mut own_size: Vec<(usize, usize)> = sizes.iter().map(|s| (s.start, s.end)).collect();
@@ -2017,6 +2096,73 @@ impl Ui {
         }
     }
 
+    /// True if the marks of titles, sizes and bookmarks are out of sight in this text.
+    fn marks_hidden(&self) -> bool {
+        !self.settings.borrow().show_marks && self.shows_formatting()
+    }
+
+    /// Shows the marks, or takes them out of sight, from now on.
+    fn show_marks(&self, show: bool) {
+        self.change_settings(|s| s.show_marks = show);
+        self.show_formatting();
+        self.set_status(if show {
+            "Marks are shown. Ctrl+M hides them again."
+        } else {
+            "Marks are hidden. Ctrl+M shows them."
+        });
+    }
+
+    /// Before text is typed or pasted at `iter`: a better place, out of the way of hidden marks.
+    fn keep_marks_typing(&self, iter: &gtk::TextIter, typed: &str) -> Option<gtk::TextIter> {
+        if self.own_edit.get() || self.state.borrow().loading || !self.marks_hidden() {
+            return None;
+        }
+        let at = iter.offset();
+        let to = format::typing_position(&self.editor_text(), at as usize, typed) as i32;
+        if to == at {
+            return None;
+        }
+        let place = self.buffer.iter_at_offset(to);
+        // The cursor goes along, or the next letter would be typed in front of this one.
+        if to > at && self.buffer.cursor_position() == at {
+            self.buffer.place_cursor(&place);
+        }
+        Some(place)
+    }
+
+    /// Before text is deleted: deletes what `format::deletion` says instead, if that is
+    /// different, and gives the place where that was.
+    fn keep_marks_deleting(&self, start: &gtk::TextIter, end: &gtk::TextIter) -> Option<gtk::TextIter> {
+        if self.own_edit.get() || self.state.borrow().loading || !self.marks_hidden() {
+            return None;
+        }
+        let (a, b) = (start.offset() as usize, end.offset() as usize);
+        let cursor = self.buffer.cursor_position() as usize;
+        let text = self.editor_text();
+        // Only marks are highlighted, which can't be seen: there is nothing to delete.
+        let nothing = self.buffer.has_selection() && format::only_marks(&text, a, b);
+        let plan = if nothing { None } else { format::deletion(&text, a, b, cursor) };
+        if plan.as_ref().is_some_and(|p| (p.start, p.end) == (a, b) && p.put_back.is_empty()) {
+            return None;
+        }
+        self.buffer.stop_signal_emission_by_name("delete-range");
+        let mut now = *start;
+        if let Some(plan) = plan {
+            let was = self.own_edit.replace(true);
+            let mut from = self.buffer.iter_at_offset(plan.start as i32);
+            let mut to = self.buffer.iter_at_offset(plan.end as i32);
+            self.buffer.begin_user_action();
+            self.buffer.delete(&mut from, &mut to);
+            self.buffer.insert(&mut from, &plan.put_back);
+            self.buffer.end_user_action();
+            self.own_edit.set(was);
+            now = from;
+        }
+        // Marks that were highlighted along with the words may still be there.
+        self.buffer.place_cursor(&now);
+        Some(now)
+    }
+
     /// Titles and sizes are for pages and .txt or .md files. In other files, such as a script,
     /// a # at the start of a line means something else.
     fn shows_formatting(&self) -> bool {
@@ -2051,10 +2197,12 @@ impl Ui {
         if a != b {
             let mut from = self.buffer.iter_at_offset(same_start as i32);
             let mut to = self.buffer.iter_at_offset((a.len() - same_end) as i32);
+            self.own_edit.set(true);
             self.buffer.begin_user_action();
             self.buffer.delete(&mut from, &mut to);
             self.buffer.insert(&mut from, &b[same_start..b.len() - same_end].iter().collect::<String>());
             self.buffer.end_user_action();
+            self.own_edit.set(false);
         }
         self.buffer.select_range(
             &self.buffer.iter_at_offset(new.end as i32),
@@ -2115,12 +2263,12 @@ impl Ui {
     /// The name of the link under the mouse at (x, y), if there is one.
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
         let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let iter = self.text_view.iter_at_location(bx, by)?;
+        let iter = self.text_at(bx, by)?;
         if !iter.has_tag(&self.link_tag) {
             return None;
         }
         let offset = iter.offset() as usize;
-        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+        let text = self.buffer.text(&self.buffer.start_iter(), &self.buffer.end_iter(), true);
         storage::find_links(&text)
             .into_iter()
             .find(|l| l.start <= offset && offset < l.end)
@@ -2144,9 +2292,11 @@ impl Ui {
     fn insert_whole(&self, pos: i32, new: &str) {
         let at = bookmarks::insert_position(&self.editor_text(), pos.max(0) as usize);
         let mut iter = self.buffer.iter_at_offset(at as i32);
+        self.own_edit.set(true);
         self.buffer.begin_user_action();
         self.buffer.insert(&mut iter, new);
         self.buffer.end_user_action();
+        self.own_edit.set(false);
         self.buffer.place_cursor(&iter);
         self.text_view.grab_focus();
     }
@@ -2192,7 +2342,8 @@ impl Ui {
         }
         self.insert_whole(pos, &bookmarks::marker_text(&name));
         if self.save() {
-            self.set_status(&format!("Placed the bookmark \"{name}\". To link to it from any page: Bookmark, then Link to a bookmark (Ctrl+K)."));
+            let seen = if self.marks_hidden() { " It is out of sight; Ctrl+M shows it." } else { "" };
+            self.set_status(&format!("Placed the bookmark \"{name}\".{seen} To link to it from any page: Bookmark, then Link to a bookmark (Ctrl+K)."));
         }
         Ok(())
     }
@@ -2761,16 +2912,30 @@ impl Ui {
     /// Imports the files, shows the first new page, and says what happened.
     fn import_files(self: &Rc<Self>, paths: &[std::path::PathBuf], parent: Option<&str>) {
         let mut made = Vec::new();
-        let mut notes = Vec::new();
+        // What went wrong comes first in the message, then new names, then the rest.
+        let (mut failed, mut renamed, mut notes) = (Vec::new(), Vec::new(), Vec::new());
         let (mut marks, mut links) = (0, 0);
+        // Links may be made in the open page too, so its newest typing has to be in the file.
+        if !self.save() {
+            return; // the reason is already on the message line
+        }
         let results = self.state.borrow().notebook.import_all(parent, paths);
+        // Links to and from documents that were imported before.
+        let linked = self.state.borrow().notebook.link_imported_pages();
+        let mut linked = linked.unwrap_or_else(|e| {
+            notes.push(format!("Links to documents you imported before could not be made: {e}."));
+            Default::default()
+        });
         for (path, result) in paths.iter().zip(results) {
             let name = textfile::tab_name(&path.to_string_lossy());
             match result {
-                Ok(page) => {
+                Ok(mut page) => {
+                    let late = linked.remove(&page.id).unwrap_or(0);
+                    page.links += late;
+                    page.lost_links = page.lost_links.saturating_sub(late);
                     if page.numbered {
                         let title = storage::page_title(&page.id);
-                        notes.push(format!("{name} became \"{title}\", because that name was already used here."));
+                        renamed.push(format!("{name} became \"{title}\", because that name was already used here."));
                     }
                     let count = |n: usize, one: &str, more: &str| {
                         if n == 1 { format!("1 {one}") } else { format!("{n} {more}") }
@@ -2786,7 +2951,7 @@ impl Ui {
                     links += page.links;
                     made.push(page.id);
                 }
-                Err(e) => notes.push(format!("{name} was not imported: {e}.")),
+                Err(e) => failed.push(format!("{name} was not imported: {e}.")),
             }
         }
         if let Some(first) = made.first() {
@@ -2796,6 +2961,14 @@ impl Ui {
             self.reload_list();
             show_selected_row(&self.list);
             self.text_view.grab_focus();
+        }
+        // What is left are links in pages that were there already, perhaps the open one.
+        self.reload_if_changed();
+        let mut mended: Vec<(String, usize)> = linked.into_iter().collect();
+        mended.sort();
+        for (page, n) in mended {
+            let what = if n == 1 { "1 web address is a link".to_string() } else { format!("{n} web addresses are links") };
+            notes.push(format!("In your page \"{}\", {what} now.", page.replace('/', " › ")));
         }
         let place = match parent {
             Some(p) => format!("under \"{}\"", p.replace('/', " › ")),
@@ -2810,19 +2983,19 @@ impl Ui {
             let s = |n: usize| if n == 1 { "" } else { "s" };
             summary.push_str(&format!(", with {marks} bookmark{} and {links} link{}", s(marks), s(links)));
         }
+        match failed.len() {
+            0 => {}
+            1 => summary.push_str(". 1 file was NOT imported"),
+            n => summary.push_str(&format!(". {n} files were NOT imported")),
+        }
         self.set_status(&summary);
-        if !notes.is_empty() {
-            const SHOWN: usize = 10;
-            let more = notes.len().saturating_sub(SHOWN);
-            notes.truncate(SHOWN);
-            if more > 0 {
-                notes.push(format!("…and {more} more."));
-            }
-            self.tell("Import files", &format!("{summary}.\n\n{}", notes.join("\n")));
+        let parts: Vec<String> = [failed, renamed, notes].iter().filter(|p| !p.is_empty()).map(|p| p.join("\n")).collect();
+        if !parts.is_empty() {
+            self.tell("Import files", &format!("{summary}.\n\n{}", parts.join("\n\n")));
         }
     }
 
-    /// A small window with a message and an OK button.
+    /// A small window with a message and an OK button. A long message can be scrolled.
     fn tell(&self, title: &str, message: &str) {
         let win = gtk::Window::builder()
             .title(title)
@@ -2838,7 +3011,15 @@ impl Ui {
             .margin_start(18)
             .margin_end(18)
             .build();
-        col.append(&gtk::Label::builder().label(message).xalign(0.0).wrap(true).max_width_chars(50).build());
+        let text = gtk::Label::builder().label(message).xalign(0.0).yalign(0.0).wrap(true).max_width_chars(50).build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&text)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
+            .propagate_natural_height(true)
+            .max_content_height(400)
+            .build();
+        col.append(&scroll);
         let ok = gtk::Button::builder().label("OK").halign(gtk::Align::End).build();
         col.append(&ok);
         win.set_child(Some(&col));
@@ -2848,6 +3029,26 @@ impl Ui {
         }
         win.present();
         ok.grab_focus();
+    }
+
+    /// The letter at a place in the text box, if there is one.
+    fn text_at(&self, bx: i32, by: i32) -> Option<gtk::TextIter> {
+        if self.not_laid_out(by) { None } else { self.text_view.iter_at_location(bx, by) }
+    }
+
+    /// True just after the text has changed, if GTK doesn't know yet which line is at `by`.
+    /// It then takes a line that is higher up, and asking for the place in it can end the
+    /// whole program: GTK counts the hidden marks too, and runs off the end of a line.
+    fn not_laid_out(&self, by: i32) -> bool {
+        let (line, _) = self.text_view.line_at_y(by);
+        let mut end = line;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        // Not `iter_location`: that has no height behind a hidden mark.
+        let (bottom, _) = self.text_view.cursor_locations(Some(&end));
+        // Below the last line is fine: there is no other line to run into.
+        by > bottom.y() + bottom.height() && line.line() + 1 < self.buffer.line_count()
     }
 
     /// The place in the text nearest to a click at (x, y), also when the click is
@@ -3280,12 +3481,25 @@ impl Ui {
         grid.attach(&label("Copy highlighted text"), 0, 7, 1, 1);
         grid.attach(&auto_copy, 1, 7, 1, 1);
 
+        // The marks of titles, sizes and bookmarks.
+        let show_marks = gtk::Switch::builder()
+            .active(current.show_marks)
+            .halign(gtk::Align::Start)
+            .tooltip_text("Show the # of titles, {size 24} and {#bookmarks} in the text (Ctrl+M)")
+            .build();
+        {
+            let ui = self.clone();
+            show_marks.connect_active_notify(move |sw| ui.show_marks(sw.is_active()));
+        }
+        grid.attach(&label("Show marks"), 0, 8, 1, 1);
+        grid.attach(&show_marks, 1, 8, 1, 1);
+
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 8, 2, 1);
+        grid.attach(&hint, 0, 9, 2, 1);
 
         // Updates.
         let update_status = gtk::Label::builder()
@@ -3387,9 +3601,9 @@ impl Ui {
         let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         update_buttons.append(&check_button);
         update_buttons.append(&install_button);
-        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 9, 2, 1);
-        grid.attach(&label("Updates"), 0, 10, 1, 1);
-        grid.attach(&update_buttons, 1, 10, 1, 1);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 10, 2, 1);
+        grid.attach(&label("Updates"), 0, 11, 1, 1);
+        grid.attach(&update_buttons, 1, 11, 1, 1);
         // Test versions: for trying out changes from Develop before they reach master.
         let tests = gtk::Switch::builder()
             .active(current.test_updates)
@@ -3405,9 +3619,9 @@ impl Ui {
                 install.set_visible(false); // the earlier answer may no longer apply
             });
         }
-        grid.attach(&label("Get test versions"), 0, 11, 1, 1);
-        grid.attach(&tests, 1, 11, 1, 1);
-        grid.attach(&update_status, 0, 12, 2, 1);
+        grid.attach(&label("Get test versions"), 0, 12, 1, 1);
+        grid.attach(&tests, 1, 12, 1, 1);
+        grid.attach(&update_status, 0, 13, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -3433,7 +3647,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 13, 2, 1);
+        grid.attach(&buttons, 0, 14, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

@@ -33,6 +33,8 @@ pub struct Settings {
     pub spell_language: String,
     /// Copy text to the clipboard as soon as it is highlighted.
     pub copy_on_highlight: bool,
+    /// Show the marks of titles, sizes and bookmarks, such as `# ` and `{size 24}`, in the text.
+    pub show_marks: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             spell_check: true,
             spell_language: String::new(),
             copy_on_highlight: false,
+            show_marks: false,
         }
     }
 }
@@ -95,6 +98,7 @@ impl Settings {
                 "spell_check" => s.spell_check = parse_bool(value).unwrap_or(s.spell_check),
                 "spell_language" => s.spell_language = value.to_string(),
                 "copy_on_highlight" => s.copy_on_highlight = parse_bool(value).unwrap_or(s.copy_on_highlight),
+                "show_marks" => s.show_marks = parse_bool(value).unwrap_or(s.show_marks),
                 _ => {}
             }
         }
@@ -112,7 +116,8 @@ impl Settings {
              test_updates = {}\n\
              spell_check = {}\n\
              spell_language = {}\n\
-             copy_on_highlight = {}\n",
+             copy_on_highlight = {}\n\
+             show_marks = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
@@ -121,7 +126,8 @@ impl Settings {
             self.test_updates,
             self.spell_check,
             one_line(&self.spell_language),
-            self.copy_on_highlight
+            self.copy_on_highlight,
+            self.show_marks
         )
     }
 
@@ -189,6 +195,7 @@ mod tests {
         assert!(!s.test_updates);
         assert!(s.spell_check, "spell check is on unless turned off");
         assert_eq!(s.spell_language, "");
+        assert!(!s.show_marks, "marks are out of sight unless asked for");
         assert!(!s.copy_on_highlight, "automatic copying is off unless turned on");
     }
 
@@ -219,6 +226,7 @@ mod tests {
             spell_check: false,
             spell_language: "de_DE".into(),
             copy_on_highlight: true,
+            show_marks: true,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
