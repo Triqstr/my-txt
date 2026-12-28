@@ -13,6 +13,7 @@ use gtk::prelude::*;
 
 use crate::autocopy;
 use crate::bookmarks;
+use crate::format;
 use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
@@ -58,6 +59,11 @@ struct Ui {
     link_tag: gtk::TextTag,
     /// Colour for bookmarks, written {#Name}.
     bookmark_tag: gtk::TextTag,
+    /// Small and gray, for the `#` of a title and for {size 24} and {/size}.
+    marker_tag: gtk::TextTag,
+    /// The looks of titles, headings and small headings: for the whole line (bold, with
+    /// some room above it), and for its words (bigger).
+    heading_tags: [(gtk::TextTag, gtk::TextTag); 3],
     /// Red wavy underline for misspelled words.
     spell_tag: gtk::TextTag,
     /// The loaded dictionary, when spell check is on and one is installed.
@@ -169,7 +175,7 @@ fn build_window(app: &gtk::Application) {
         .build();
 
     // ---- Toolbar ----
-    // Left: Back, New page, Open file, Add link, Bookmark, Page.   Right: Search, Save, Donate, Help, Settings.
+    // Left: Back, New page, Open file, Title, Size, Add link, Bookmark, Page.   Right: Search, Save, Donate, Help, Settings.
     // It sits inside the window (not in the title bar), so it stays visible in full screen
     // and the desktop's own title bar shows the page name.
     let toolbar = gtk::Box::builder()
@@ -194,6 +200,14 @@ fn build_window(app: &gtk::Application) {
     let new_button = gtk::MenuButton::builder()
         .icon_name("list-add-symbolic")
         .tooltip_text("New top-level page")
+        .build();
+    let title_button = gtk::MenuButton::builder()
+        .label("Title")
+        .tooltip_text("Make this line a title or heading (Ctrl+1, Ctrl+2, Ctrl+3), or normal text (Ctrl+0)")
+        .build();
+    let size_button = gtk::MenuButton::builder()
+        .label("Size")
+        .tooltip_text("Change the size of the highlighted text")
         .build();
     let link_button = gtk::MenuButton::builder()
         .label("Add link")
@@ -234,13 +248,17 @@ fn build_window(app: &gtk::Application) {
         .build();
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Search all pages (Ctrl+F)")
-        .width_chars(24)
+        // May get narrower than it likes to be, so the toolbar still fits a small window.
+        .width_chars(8)
+        .max_width_chars(24)
         .build();
     let spacer = gtk::Box::builder().hexpand(true).build();
     for w in [
         back_button.upcast_ref::<gtk::Widget>(),
         new_button.upcast_ref(),
         open_button.upcast_ref(),
+        title_button.upcast_ref(),
+        size_button.upcast_ref(),
         link_button.upcast_ref(),
         bookmark_button.upcast_ref(),
         page_button.upcast_ref(),
@@ -276,6 +294,27 @@ fn build_window(app: &gtk::Application) {
     bookmark_menu.append(Some("Link to a bookmark…"), Some("win.link-bookmark"));
     bookmark_button.set_menu_model(Some(&bookmark_menu));
 
+    // "Title" and "Size" menus: how the line or the highlighted text looks.
+    let title_menu = gio::Menu::new();
+    title_menu.append(Some("Title"), Some("win.title"));
+    title_menu.append(Some("Heading"), Some("win.heading"));
+    title_menu.append(Some("Small heading"), Some("win.small-heading"));
+    title_menu.append(Some("Normal text"), Some("win.normal-text"));
+    title_button.set_menu_model(Some(&title_menu));
+    let size_menu = gio::Menu::new();
+    let step_section = gio::Menu::new();
+    step_section.append(Some("Bigger"), Some("win.text-bigger"));
+    step_section.append(Some("Smaller"), Some("win.text-smaller"));
+    step_section.append(Some("Normal size"), Some("win.text-normal-size"));
+    size_menu.append_section(None, &step_section);
+    let points_section = gio::Menu::new();
+    for size in [8, 10, 12, 14, 18, 24, 32, 48, 72] {
+        points_section.append(Some(&size.to_string()), Some(&format!("win.text-size({size})")));
+    }
+    points_section.append(Some("Other size…"), Some("win.text-other-size"));
+    size_menu.append_section(None, &points_section);
+    size_button.set_menu_model(Some(&size_menu));
+
     // ---- Left: list of pages ----
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
@@ -308,6 +347,17 @@ fn build_window(app: &gtk::Application) {
     // An orange that can be read on both the light and the dark background.
     let bookmark_tag = gtk::TextTag::builder().name("bookmark").foreground("#d9660a").weight(700).build();
     buffer.tag_table().add(&bookmark_tag);
+    // Titles and headings. The words and the markers get their size from different tags,
+    // because GTK multiplies the sizes of tags that overlap.
+    let heading_tags = [1, 2, 3].map(|level| {
+        let line = gtk::TextTag::builder().weight(700).pixels_above_lines(10 - 2 * i32::from(level)).build();
+        let words = gtk::TextTag::builder().scale(format::heading_scale(level)).build();
+        buffer.tag_table().add(&line);
+        buffer.tag_table().add(&words);
+        (line, words)
+    });
+    let marker_tag = gtk::TextTag::builder().name("marker").foreground("#8a8f98").scale(0.6).weight(400).build();
+    buffer.tag_table().add(&marker_tag);
     let spell_tag = gtk::TextTag::builder()
         .name("misspelled")
         .underline(pango::Underline::Error)
@@ -368,6 +418,8 @@ fn build_window(app: &gtk::Application) {
         buffer: buffer.clone(),
         link_tag,
         bookmark_tag,
+        marker_tag,
+        heading_tags,
         spell_tag,
         speller: RefCell::new(None),
         conflict_open: Cell::new(false),
@@ -421,6 +473,7 @@ fn build_window(app: &gtk::Application) {
         let ui = ui.clone();
         buffer.connect_changed(move |_| {
             ui.highlight_links();
+            ui.show_formatting();
             ui.schedule_spell_check();
             let start_timer = {
                 let mut st = ui.state.borrow_mut();
@@ -732,6 +785,47 @@ fn build_window(app: &gtk::Application) {
     {
         let ui = ui.clone();
         add_action("link-bookmark", &["<Control>k"], Box::new(move || ui.ask_link_bookmark()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("title", &["<Control>1"], Box::new(move || ui.make_heading(1)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("heading", &["<Control>2"], Box::new(move || ui.make_heading(2)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("small-heading", &["<Control>3"], Box::new(move || ui.make_heading(3)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("normal-text", &["<Control>0"], Box::new(move || ui.make_heading(0)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("text-bigger", &["<Control>greater"], Box::new(move || ui.step_text_size(true)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("text-smaller", &["<Control>less"], Box::new(move || ui.step_text_size(false)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("text-normal-size", &[], Box::new(move || ui.set_text_size(None)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("text-other-size", &[], Box::new(move || ui.ask_text_size("Size in points, from 6 to 72:")));
+    }
+    {
+        // The sizes in the Size menu: one action, with the size as its value.
+        let ui = ui.clone();
+        let action = gio::SimpleAction::new("text-size", Some(glib::VariantTy::INT32));
+        action.connect_activate(move |_, size| {
+            ui.set_text_size(size.and_then(|s| s.get::<i32>()).map(|s| s as u32));
+        });
+        window.add_action(&action);
     }
     {
         let ui = ui.clone();
@@ -1845,6 +1939,179 @@ impl Ui {
         }
     }
 
+    /// Shows titles, headings and sizes as they should look, and their markers small and gray.
+    fn show_formatting(&self) {
+        let text = if self.shows_formatting() { self.editor_text() } else { String::new() };
+        let sizes = format::find_sizes(&text);
+        let headings = format::headings_after(&text, &sizes);
+
+        let mut markers: Vec<(usize, usize)> =
+            sizes.iter().flat_map(|s| [(s.start, s.text), (s.text_end, s.end)]).collect();
+        // The # of a title that has no words yet stays big, so the cursor shows the size.
+        markers.extend(headings.iter().filter(|h| h.text < h.end).map(|h| (h.marker, h.text)));
+        markers.sort_unstable();
+        self.set_tagged(&self.marker_tag, &markers);
+
+        // The words of a heading, without the parts that have a size of their own.
+        let mut own_size: Vec<(usize, usize)> = sizes.iter().map(|s| (s.start, s.end)).collect();
+        own_size.extend(&markers);
+        own_size.sort_unstable();
+        for (i, (line_tag, words_tag)) in self.heading_tags.iter().enumerate() {
+            let mut lines = Vec::new();
+            let mut words = Vec::new();
+            for h in headings.iter().filter(|h| usize::from(h.level) == i + 1) {
+                lines.push((h.start, h.end));
+                let mut at = h.start;
+                let first = own_size.partition_point(|&(_, end)| end <= h.start);
+                for &(from, to) in own_size[first..].iter().take_while(|&&(from, _)| from < h.end) {
+                    if from > at {
+                        words.push((at, from));
+                    }
+                    at = at.max(to);
+                }
+                if at < h.end {
+                    words.push((at, h.end));
+                }
+            }
+            self.set_tagged(line_tag, &lines);
+            self.set_tagged(words_tag, &words);
+        }
+
+        let table = self.buffer.tag_table();
+        for size in format::MIN_SIZE..=format::MAX_SIZE {
+            let places: Vec<(usize, usize)> =
+                sizes.iter().filter(|s| s.size == size && s.text < s.text_end).map(|s| (s.text, s.text_end)).collect();
+            let name = format!("size-{size}");
+            let tag = match table.lookup(&name) {
+                Some(tag) => tag,
+                None if places.is_empty() => continue,
+                None => {
+                    let tag = gtk::TextTag::builder().name(name).size_points(f64::from(size)).build();
+                    table.add(&tag);
+                    tag
+                }
+            };
+            self.set_tagged(&tag, &places);
+        }
+    }
+
+    /// Puts `tag` on exactly these places (in order). Text that already has it right is left
+    /// alone: changing the size of text makes GTK lay it out again, which could make a long page jump.
+    fn set_tagged(&self, tag: &gtk::TextTag, places: &[(usize, usize)]) {
+        let mut now = Vec::new();
+        let mut iter = self.buffer.start_iter();
+        while iter.starts_tag(Some(tag)) || iter.forward_to_tag_toggle(Some(tag)) {
+            if !iter.starts_tag(Some(tag)) {
+                break;
+            }
+            let start = iter.offset() as usize;
+            iter.forward_to_tag_toggle(Some(tag));
+            now.push((start, iter.offset() as usize));
+        }
+        let at = |pos: usize| self.buffer.iter_at_offset(pos as i32);
+        for place in now.iter().filter(|p| places.binary_search(p).is_err()) {
+            self.buffer.remove_tag(tag, &at(place.0), &at(place.1));
+        }
+        for place in places.iter().filter(|p| now.binary_search(p).is_err()) {
+            self.buffer.apply_tag(tag, &at(place.0), &at(place.1));
+        }
+    }
+
+    /// Titles and sizes are for pages and .txt or .md files. In other files, such as a script,
+    /// a # at the start of a line means something else.
+    fn shows_formatting(&self) -> bool {
+        match &self.state.borrow().current {
+            Some(id) if textfile::is_external(id) => {
+                let ending = std::path::Path::new(id).extension().map(|e| e.to_string_lossy().to_lowercase());
+                matches!(ending.as_deref(), Some("txt" | "text" | "md"))
+            }
+            _ => true,
+        }
+    }
+
+    /// Changes the look of the highlighted text (or the text at the cursor) with one of the
+    /// functions in format.rs. Returns false if this text can't be changed.
+    fn change_look(&self, change: impl FnOnce(&str, usize, usize) -> format::Edited) -> bool {
+        if self.page_to_edit().is_none() {
+            return false;
+        }
+        if !self.shows_formatting() {
+            self.set_status("Titles and sizes work in your pages and in .txt files");
+            return false;
+        }
+        let old = self.editor_text();
+        let cursor = self.buffer.cursor_position();
+        let (start, end) = self.highlighted_range().unwrap_or((cursor, cursor));
+        let new = change(&old, start as usize, end as usize);
+
+        // Replace only the part that is different, as one step for Undo.
+        let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.text.chars().collect());
+        let same_start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let same_end = a[same_start..].iter().rev().zip(b[same_start..].iter().rev()).take_while(|(x, y)| x == y).count();
+        if a != b {
+            let mut from = self.buffer.iter_at_offset(same_start as i32);
+            let mut to = self.buffer.iter_at_offset((a.len() - same_end) as i32);
+            self.buffer.begin_user_action();
+            self.buffer.delete(&mut from, &mut to);
+            self.buffer.insert(&mut from, &b[same_start..b.len() - same_end].iter().collect::<String>());
+            self.buffer.end_user_action();
+        }
+        self.buffer.select_range(
+            &self.buffer.iter_at_offset(new.end as i32),
+            &self.buffer.iter_at_offset(new.start as i32),
+        );
+        self.mark_active.set(false);
+        // Once the menu has closed, go on typing where you were.
+        let view = self.text_view.clone();
+        glib::idle_add_local_once(move || {
+            view.grab_focus();
+            view.scroll_mark_onscreen(&view.buffer().get_insert());
+        });
+        true
+    }
+
+    /// The "Title" menu: a title (1), heading (2), small heading (3) or normal text (0).
+    fn make_heading(&self, level: u8) {
+        if self.change_look(|text, start, end| format::set_heading(text, start, end, level)) {
+            self.set_status(match level {
+                1 => "Title. Press Enter to go on with normal text on the next line.",
+                2 => "Heading. Press Enter to go on with normal text on the next line.",
+                3 => "Small heading. Press Enter to go on with normal text on the next line.",
+                _ => "Normal text",
+            });
+        }
+    }
+
+    /// The "Size" menu: this size in points, or the normal size.
+    fn set_text_size(&self, size: Option<u32>) {
+        if self.change_look(|text, start, end| format::set_size(text, start, end, size)) {
+            self.set_status(&match size {
+                Some(size) => format!("Size {size}. To go back: Size, then Normal size."),
+                None => "Normal size".to_string(),
+            });
+        }
+    }
+
+    /// "Bigger" and "Smaller" in the "Size" menu.
+    fn step_text_size(&self, bigger: bool) {
+        let (_, normal) = self.editor_font();
+        if self.change_look(|text, start, end| format::step_size(text, start, end, bigger, normal)) {
+            self.set_status(if bigger { "Bigger" } else { "Smaller" });
+        }
+    }
+
+    /// "Other size…": asks for a size.
+    fn ask_text_size(self: &Rc<Self>, message: &str) {
+        if self.page_to_edit().is_none() {
+            return;
+        }
+        let ui = self.clone();
+        self.ask("Text size", message, Some("16"), "Set size", false, move |typed| match format::parse_size(&typed) {
+            Some(size) => ui.set_text_size(Some(size)),
+            None => ui.ask_text_size("That size can't be used. Type a whole number from 6 to 72:"),
+        });
+    }
+
     /// The name of the link under the mouse at (x, y), if there is one.
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
         let (bx, by) = self.text_view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
@@ -1873,7 +2140,7 @@ impl Ui {
         id
     }
 
-    /// Puts text at `pos`, or just after the link or bookmark that `pos` is inside.
+    /// Puts text at `pos`, or just after the link, bookmark or # that `pos` is inside.
     fn insert_whole(&self, pos: i32, new: &str) {
         let at = bookmarks::insert_position(&self.editor_text(), pos.max(0) as usize);
         let mut iter = self.buffer.iter_at_offset(at as i32);
@@ -2205,14 +2472,14 @@ impl Ui {
                 return Err(std::io::Error::other(format!("There is no bookmark called \"{bookmark}\"")));
             };
             let link = bookmarks::link_name(&place.bookmark.name);
-            self.buffer.insert_at_cursor(&storage::link_text(&link));
+            self.insert_whole(self.buffer.cursor_position(), &storage::link_text(&link));
             self.save();
             return Ok(format!("Linked to the bookmark \"{}\"", place.bookmark.name));
         }
         if !exists {
             self.state.borrow().notebook.create(Some(&current), &name)?;
         }
-        self.buffer.insert_at_cursor(&storage::link_text(&name));
+        self.insert_whole(self.buffer.cursor_position(), &storage::link_text(&name));
         self.save();
         self.reload_list();
         Ok(if exists {
@@ -2723,14 +2990,17 @@ impl Ui {
         self.apply_settings();
     }
 
+    /// The font for typed text, and its size in points.
+    fn editor_font(&self) -> (pango::FontDescription, f64) {
+        let chosen = self.settings.borrow().editor_font.clone();
+        let desc = pango::FontDescription::from_string(&if chosen.is_empty() { system_font() } else { chosen });
+        let size = if desc.size() > 0 { desc.size() as f64 / pango::SCALE as f64 } else { 11.0 };
+        (desc, size)
+    }
+
     /// Ctrl+Plus / Ctrl+Minus: make the typing font bigger or smaller.
     fn zoom(&self, steps: i32) {
-        let current = {
-            let f = self.settings.borrow().editor_font.clone();
-            if f.is_empty() { system_font() } else { f }
-        };
-        let mut desc = pango::FontDescription::from_string(&current);
-        let size = if desc.size() > 0 { desc.size() as f64 / pango::SCALE as f64 } else { 11.0 };
+        let (mut desc, size) = self.editor_font();
         let new_size = settings::zoom(size, steps);
         desc.set_size((new_size * pango::SCALE as f64) as i32);
         let font = desc.to_string();

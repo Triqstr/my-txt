@@ -11,7 +11,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
 
 ## The window
 
-- Toolbar along the top: Back, New page (+), Open file, Add link, Bookmark menu, Page menu, then on the right Search, Save, Donate, Help and Settings.
+- Toolbar along the top: Back, New page (+), Open file, Title menu, Size menu, Add link, Bookmark menu, Page menu, then on the right Search, Save, Donate, Help and Settings.
 - Page list on the left: all your pages, with sub-pages indented under their page. Click a page to open it.
 - The text of the open page on the right.
 - A message line along the bottom.
@@ -70,10 +70,35 @@ Word documents (.docx) are imported the same way as .txt files (see above). This
 - Links from one document to another: import the documents together, in one go. Then links to a bookmark or heading in another document work too. A link to a whole document works if its words are the name of that document. Links that can't be matched keep their words and web address, and My TXT tells you how many there are.
 - Links to web pages keep their address behind the words, in ( ).
 - What is kept: the text, lists with their bullets and numbers, tables (one line for each row, with tabs between the cells), and footnotes (at the end of the page).
-- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as bold and colors. My TXT tells you how many pictures it left out.
+- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as titles, sizes, bold and colors. My TXT tells you how many pictures it left out.
 - From LibreOffice or ONLYOFFICE: save the document as Word (.docx), then import that file. Bookmarks keep the names you gave them there, with spaces instead of underscores: Oven_times becomes {#Oven times}.
 - Old Word files (.doc), LibreOffice files (.odt) and documents with a password can't be imported. Open them in LibreOffice or Word and save them as .docx without a password first.
 - To edit a Word document as a document, use LibreOffice or Word. Open file (Ctrl+O) in My TXT is for text files only.
+
+## Titles and headings
+
+Make a line stand out as the title of a page or the heading of a part.
+
+- Click in the line, choose Title in the toolbar, then Title (Ctrl+1), Heading (Ctrl+2) or Small heading (Ctrl+3). The whole line becomes bold and bigger.
+- Press Enter at the end of the line to go on with normal text.
+- Turn it back: click in the line and choose Title, then Normal text (Ctrl+0).
+- Several lines at once: highlight them first.
+- In the text, a title starts with # and a space, a heading with ## and a small heading with ###. They are shown small and gray. You can type them yourself too. This is how the page stays a plain .txt file, and many other programs know these marks as well.
+- A line that starts with # and a space for another reason is shown as a title too. Put a space in front of the # to stop that.
+- A title follows the Text font and size in Settings: it is always a bit bigger than your normal text. Making a line a title takes off the sizes you gave its words before; you can give them a size again afterwards.
+
+## Size of some of the text
+
+Make some words bigger or smaller than the rest.
+
+- Highlight the words, choose Size in the toolbar, then a number. Other size lets you type any size from 6 to 72 points.
+- Bigger (Ctrl+>) and Smaller (Ctrl+<) go one step at a time. On most keyboards, that is Ctrl+Shift+. and Ctrl+Shift+, (the full stop and comma keys). The words stay highlighted, so you can press it again.
+- With nothing highlighted, the size is for the word the cursor is in. If the cursor is not inside a word, it is for what you type next; choose Size, then Normal size, to go on with normal text.
+- Turn it back: highlight the words and choose Size, then Normal size.
+- In the text, sized words are written {size 24}like this{/size}. The two marks are shown small and gray. If you delete one by hand, delete the other as well. Copying whole lines copies the marks too.
+- To change the size of all the text instead, use Ctrl+Plus and Ctrl+Minus or Settings. Words with a size of their own keep it.
+- Titles and sizes work in your pages and in .txt and .md files you open. Other files, such as scripts, are shown as they are.
+- Undo (Ctrl+Z) takes back a title or size like any other change.
 
 ## Selecting text with Ctrl and Alt
 
@@ -157,14 +182,14 @@ Use the Page button, or right-click a page in the list. Import files and Empty t
 - Misspelled words get a red wavy underline.
 - Right-click an underlined word to pick a suggestion, or choose Add to dictionary.
 - Your added words are kept in ~/.config/my-txt/words.txt, one word per line, which you can edit.
-- Words inside [[links]] and {#bookmarks}, web addresses and words with numbers are not checked.
+- Words inside [[links]], {#bookmarks} and {size 24} marks, web addresses and words with numbers are not checked.
 - Settings has a Spell check switch and a Spelling language list. My TXT uses the same Hunspell dictionaries as LibreOffice and Firefox. To add a language, install its package, for example: sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
 
 ## Settings
 
 Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take effect straight away and are saved in ~/.config/my-txt/settings.conf.
 
-- Text font and size: the font for the text you type.
+- Text font and size: the font for all the text you type. To change only some words, see Size of some of the text above.
 - Menu and page list font: a separate font and size for buttons, menus and the page list.
 - Use system fonts: puts both fonts back to the computer's normal font.
 - Ctrl+Plus and Ctrl+Minus make the text bigger or smaller (from 6 to 72 points).
@@ -183,6 +208,7 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Get your notes onto the phone: copy the whole MyTXT folder from your home folder to the phone, for example into Documents. In the app, tap Choose the MyTXT folder and pick it.
 - Newer notes: copy the folder again to the same place. The app looks for changes each time you open it.
 - ☰ lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.
+- Titles and sizes show as they do on the computer.
 - Tap a blue link to open its page or go to its bookmark. A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
 - The magnifying glass is Search, for words in all your pages.
 - ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Read notes again reads every page afresh. Choose notes folder picks another folder. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser.
@@ -212,10 +238,13 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Ctrl+L: add a link to a sub-page at the cursor
 - Ctrl+B: place a bookmark at the cursor
 - Ctrl+K: link to a bookmark
+- Ctrl+1 / Ctrl+2 / Ctrl+3: make the line a title, heading or small heading
+- Ctrl+0: make the line normal text again
+- Ctrl+> / Ctrl+<: make the highlighted text bigger or smaller
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
 - Alt+Left: go back to the previous page
-- Ctrl+Plus / Ctrl+Minus: bigger or smaller text
+- Ctrl+Plus / Ctrl+Minus: all text bigger or smaller
 - F11: full screen on or off
 - Ctrl+,: Settings (Escape closes it)
 - Ctrl+click / Ctrl+double-click: select from where you clicked (or from the left margin) to here

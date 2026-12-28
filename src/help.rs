@@ -61,6 +61,8 @@ pub fn accel_label(accel: &str) -> String {
         "comma" => ",".to_string(),
         "plus" => "Plus".to_string(),
         "minus" => "Minus".to_string(),
+        "greater" => ">".to_string(),
+        "less" => "<".to_string(),
         k if k.chars().count() == 1 => k.to_uppercase(),
         k => k.to_string(),
     };
@@ -132,6 +134,7 @@ mod tests {
             ".trash", "Empty trash", "Spell check", "Add to dictionary", "Dark mode", "Check for updates",
             "Get test versions", "full screen", "maximized", "Donate", DONATE_URL,
             "Open file", "Open With", "Ctrl+double-click", "Alt+double-click", "left margin", "right margin", "hide its sub-pages", "Links always work", "Tabs", "Ctrl+W",
+            "Title", "Small heading", "Normal text", "{size 24}", "Normal size", "Other size", "Bigger", "Smaller",
             "Place a bookmark here", "Link to a bookmark", "{#Name}", "[[#Name]]",
             "Import files", "Import .txt files", "Top of the list", "Google Docs", ".docx", "Import copies .txt files and Word documents", "Copy highlighted text",
             "another program", "Keep my text", "Use the other text", "Not now", "Latin-1",
@@ -146,6 +149,7 @@ mod tests {
         assert_eq!(accel_label("<Control>comma"), "Ctrl+,");
         assert_eq!(accel_label("<Control>plus"), "Ctrl+Plus");
         assert_eq!(accel_label("<Alt>Left"), "Alt+Left");
+        assert_eq!(accel_label("<Control>greater"), "Ctrl+>");
         assert_eq!(accel_label("F11"), "F11");
         assert_eq!(accel_label("F1"), "F1");
     }

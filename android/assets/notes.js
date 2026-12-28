@@ -1,4 +1,5 @@
-// Pages, links and bookmarks: the same rules as storage.rs and bookmarks.rs in the Linux app.
+// Pages, links, bookmarks, titles and sizes: the same rules as storage.rs, bookmarks.rs and
+// format.rs in the Linux app.
 // A page id is its path without .txt, such as "Recipes/Soups".
 "use strict";
 
@@ -61,6 +62,58 @@ const Notes = (() => {
 
   /** The bookmark a link stands for ("#Oven" -> "Oven"), or null for a link to a page. */
   const linkedBookmark = (link) => (link.startsWith("#") ? link.replace(/^[# ]+/, "") : null);
+
+  /** Every {size 24}words{/size}, as {start, text, textEnd, end, size}: the words are from text to textEnd. */
+  function findSizes(text) {
+    const sizes = [];
+    if (!text.includes("{size ")) return sizes;
+    const links = findLinks(text);
+    const pattern = /\{size (\d{1,3})\}|\{\/size\}/g;
+    let open = null;
+    let match;
+    while ((match = pattern.exec(text))) {
+      const start = match.index;
+      const end = pattern.lastIndex;
+      if (links.some((l) => l.start <= start && start < l.end)) continue;
+      if (match[1] === undefined) {
+        if (open) sizes.push({ start: open.start, text: open.end, textEnd: start, end, size: open.size });
+        open = null;
+      } else if (Number(match[1]) >= 6 && Number(match[1]) <= 72) {
+        open = { start, end, size: Number(match[1]) };
+      }
+    }
+    return sizes;
+  }
+
+  /** The places of the {size 24} and {/size} markers, as [start, end]. */
+  const sizeMarkers = (sizes) => sizes.flatMap((s) => [[s.start, s.text], [s.textEnd, s.end]]);
+
+  /** Every title (level 1), heading (2) and small heading (3), as {start, marker, text, end, level}. */
+  function findHeadings(text) {
+    const headings = [];
+    const markers = sizeMarkers(findSizes(text));
+    let start = 0;
+    for (const line of text.split("\n")) {
+      const end = start + line.length;
+      let marker = start;
+      while (markers.length > 0 && markers[0][0] <= marker) marker = Math.max(marker, markers.shift()[1]);
+      const match = marker <= end ? /^(#{1,3}) +/.exec(text.slice(marker, end)) : null;
+      if (match) headings.push({ start, marker, text: marker + match[0].length, end, level: match[1].length });
+      start = end + 1;
+    }
+    return headings;
+  }
+
+  /** The text with other characters in place of the markers, so they aren't found or shown. */
+  function blankMarkers(text) {
+    let out = "";
+    let at = 0;
+    for (const [start, end] of sizeMarkers(findSizes(text))) {
+      out += text.slice(at, start) + "\0".repeat(end - start);
+      at = end;
+    }
+    return out + text.slice(at);
+  }
 
   /** All the pages of a notes folder. `list` holds {id, text} or {id, problem}. */
   class Notebook {
@@ -127,14 +180,14 @@ const Notes = (() => {
       const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
       const hits = [];
       for (const page of this.ids) {
-        const text = this.text(page);
+        const text = blankMarkers(this.text(page));
         const match = pattern.exec(text);
         if (match) {
           const from = text.lastIndexOf("\n", match.index - 1) + 1;
           const to = text.indexOf("\n", match.index);
           // Start a little before the words, so they show even in a very long line.
           const cut = Math.max(from, match.index - 40);
-          const line = (cut > from ? "…" : "") + text.slice(cut, to < 0 ? text.length : to).trim();
+          const line = (cut > from ? "…" : "") + text.slice(cut, to < 0 ? text.length : to).replace(/\0/g, "").replace(/^#{1,3} +/, "").trim();
           hits.push({ page, line: line.slice(0, 160), start: match.index, end: match.index + match[0].length });
         } else if (pattern.test(title(page))) {
           hits.push({ page, line: "", start: null, end: null });
@@ -144,7 +197,7 @@ const Notes = (() => {
     }
   }
 
-  return { Notebook, findLinks, findBookmarks, linkedBookmark, title, parent };
+  return { Notebook, findLinks, findBookmarks, findSizes, findHeadings, linkedBookmark, title, parent };
 })();
 
 if (typeof module !== "undefined") module.exports = Notes;

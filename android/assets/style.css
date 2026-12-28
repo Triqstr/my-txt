@@ -26,6 +26,10 @@ button:active, .row:active { background: var(--press); }
 #trail { color: var(--quiet); font-size: 14px; margin-bottom: 4px; }
 #trail button { color: var(--link); padding: 8px 0; }
 #text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--size); line-height: 1.55; user-select: text; }
+#text [class^="title"] { font-weight: 700; line-height: 1.3; }
+.title1 { font-size: 1.6em; }
+.title2 { font-size: 1.35em; }
+.title3 { font-size: 1.15em; }
 .problem { color: var(--quiet); font-style: italic; }
 .link { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 #text .link { padding: 5px 0; }

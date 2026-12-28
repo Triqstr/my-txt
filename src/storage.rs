@@ -19,6 +19,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::format;
 use crate::textfile::{self, Encoding, SaveOutcome};
 
 /// The page created the first time My TXT opens an empty notes folder.
@@ -273,11 +274,11 @@ impl Notebook {
             return Ok(hits);
         }
         for id in self.pages()? {
-            let text = self.read(&id).unwrap_or_default();
+            let text = format::without_size_markers(&self.read(&id).unwrap_or_default());
             let line = text.lines().find(|l| l.to_lowercase().contains(&query));
             let name_matches = page_title(&id).to_lowercase().contains(&query);
             if line.is_some() || name_matches {
-                let line = line.map(|l| shorten(l.trim(), 80)).unwrap_or_default();
+                let line = line.map(|l| shorten(format::without_heading_marker(l.trim()), 80)).unwrap_or_default();
                 hits.push(SearchHit { page: id, line });
             }
         }
@@ -1243,6 +1244,14 @@ mod tests {
                 SearchHit { page: "Tomato plan".into(), line: "".into() },
             ]
         );
+    }
+
+    #[test]
+    fn search_shows_the_words_without_title_and_size_markers() {
+        let (_dir, nb) = notebook();
+        nb.write("Bread", "## Oven {size 24}times{/size}").unwrap();
+        assert_eq!(nb.search("oven times").unwrap()[0].line, "Oven times");
+        assert!(nb.search("size").unwrap().is_empty());
     }
 
     #[test]

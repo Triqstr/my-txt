@@ -51,25 +51,52 @@ const app = (() => {
       return;
     }
     const text = book.text(here);
+    const sizes = Notes.findSizes(text);
+    const headings = Notes.findHeadings(text);
+    // What is not shown as it is written: links, bookmarks, and the markers of titles and sizes.
     const parts = [
       ...Notes.findLinks(text).map((l) => ({ ...l, link: true })),
       ...Notes.findBookmarks(text),
+      ...sizes.flatMap((s) => [{ start: s.start, end: s.text, hide: true }, { start: s.textEnd, end: s.end, hide: true }]),
+      ...headings.map((h) => ({ start: h.marker, end: h.text, hide: true })),
     ].sort((a, b) => a.start - b.start);
+
+    /** Adds what is at `start` in the text, in the look it has there. */
+    const add = (el, start) => {
+      const heading = headings.find((h) => h.start <= start && start < h.end);
+      const sized = sizes.find((s) => s.text <= start && start < s.textEnd);
+      if (heading || sized) {
+        const look = make("span", heading ? "title" + heading.level : "");
+        // Compared with 12 points, a usual size on the computer, so Bigger text works here too.
+        if (sized) look.style.fontSize = sized.size / 12 + "em";
+        look.append(el);
+        el = look;
+      }
+      box.append(el);
+    };
+    // Where the look of the text can change.
+    const edges = [
+      ...headings.flatMap((h) => [h.start, h.end]),
+      ...sizes.flatMap((s) => [s.text, s.textEnd]),
+      ...(hit ? [hit.start, hit.end] : []),
+    ].sort((a, b) => a - b);
     let at = 0;
     const plain = (to) => {
-      if (hit && hit.start >= at && hit.start < to) {
-        const end = Math.min(hit.end, to);
-        const found = make("span", "found", text.slice(hit.start, end));
-        box.append(text.slice(at, hit.start), found, text.slice(end, to));
-      } else {
-        box.append(text.slice(at, to));
+      for (const edge of [...edges.filter((e) => e > at && e < to), to]) {
+        if (edge === at) continue;
+        const words = text.slice(at, edge);
+        const found = hit && at < hit.end && edge > hit.start;
+        add(found ? make("span", "found", words) : document.createTextNode(words), at);
+        at = edge;
       }
     };
     for (const part of parts) {
       plain(part.start);
-      const el = part.link ? drawLink(part.name) : make("span", "mark", part.name);
-      if (hit && hit.start >= part.start && hit.start < part.end) el.classList.add("found");
-      box.append(el);
+      if (!part.hide) {
+        const el = part.link ? drawLink(part.name) : make("span", "mark", part.name);
+        if (hit && hit.start >= part.start && hit.start < part.end) el.classList.add("found");
+        add(el, part.start);
+      }
       at = part.end;
     }
     plain(text.length);

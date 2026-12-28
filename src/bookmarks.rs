@@ -6,6 +6,7 @@
 
 use std::io;
 
+use crate::format;
 use crate::storage::{find_links, valid_page_name, Notebook};
 
 /// A `{#Name}` found in a text. Positions count characters, not bytes.
@@ -110,11 +111,16 @@ pub fn find_named(text: &str, name: &str) -> Option<Bookmark> {
 }
 
 /// Where to put new text when the cursor is at `pos`: `pos` itself, or just after
-/// the link or bookmark the cursor is in, so that isn't broken in two.
+/// the link, bookmark or size marker the cursor is in, so that isn't broken in two.
+/// In a heading, it is never before the `#`, which has to stay at the start of the line.
 pub fn insert_position(text: &str, pos: usize) -> usize {
     let links = find_links(text).into_iter().map(|l| (l.start, l.end));
     let marks = find(text).into_iter().map(|b| (b.start, b.end));
-    links.chain(marks).find(|&(start, end)| start < pos && pos < end).map_or(pos, |(_, end)| end)
+    let sizes = format::find_sizes(text);
+    let size_marks = sizes.iter().flat_map(|s| [(s.start, s.text), (s.text_end, s.end)]);
+    let headings = format::headings_after(text, &sizes);
+    let pos = links.chain(marks).chain(size_marks).find(|&(start, end)| start < pos && pos < end).map_or(pos, |(_, end)| end);
+    headings.iter().find(|h| h.start <= pos && pos < h.text).map_or(pos, |h| h.text)
 }
 
 impl Notebook {
@@ -249,5 +255,10 @@ mod tests {
         assert_eq!(insert_position(text, 10), 10);
         assert_eq!(insert_position(text, 13), 18);
         assert_eq!(insert_position(text, 20), 20);
+        let text = "x\n## Oven {size 24}big{/size}";
+        assert_eq!(insert_position(text, 1), 1);
+        assert_eq!(insert_position(text, 2), 5, "after the ##, so it stays a heading");
+        assert_eq!(insert_position(text, 12), 19);
+        assert_eq!(insert_position(text, 25), 29);
     }
 }

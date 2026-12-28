@@ -68,3 +68,20 @@ test("the help describes everything in the menu, here and in HELP.md", () => {
     assert.ok(helpFile.includes("## Read your notes on an Android phone") && phonePart.includes(name) || name.startsWith("ko-fi"), `HELP.md does not mention ${name}`);
   }
 });
+
+test("sizes and headings are found like in the Linux app", () => {
+  assert.deepEqual(Notes.findSizes("Café {size 24}big{/size} end"), [{ start: 5, text: 14, textEnd: 17, end: 24, size: 24 }]);
+  for (const no of ["{size 24}open", "{size 5}a{/size}", "{size 73}a{/size}", "a{/size}", "[[{size 24}a]] b{/size}"]) {
+    assert.deepEqual(Notes.findSizes(no), [], no);
+  }
+  const short = (t) => Notes.findHeadings(t).map((h) => [h.start, h.text, h.end, h.level]);
+  assert.deepEqual(short("# Café\ntext\n## Oven times\n### x"), [[0, 2, 6, 1], [12, 15, 25, 2], [26, 30, 31, 3]]);
+  assert.deepEqual(short("{size 20}# T{/size}"), [[0, 11, 19, 1]]);
+  assert.deepEqual(short("#tag\n # a\n#### b\n#"), []);
+});
+
+test("search does not find or show the markers", () => {
+  const b = book({ "Home": "## Oven {size 24}times{/size}" });
+  assert.deepEqual(b.search("size"), []);
+  assert.deepEqual(b.search("times"), [{ page: "Home", line: "Oven times", start: 17, end: 22 }]);
+});

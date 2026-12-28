@@ -41,6 +41,15 @@ A bookmark marks a place inside a page, and you can link to it from any page:
 Clicking the link opens the page at that place. The link still works after the
 page is renamed, or after the bookmark is moved to another page.
 
+## Titles and text sizes
+
+- **Title** makes the line a title (Ctrl+1), heading (Ctrl+2) or small heading (Ctrl+3),
+  or normal text again (Ctrl+0). In the file such a line starts with `# `, `## ` or `### `.
+- **Size** makes the highlighted words any size from 6 to 72 points, or a step
+  bigger (Ctrl+>) or smaller (Ctrl+<). In the file they are written `{size 24}like this{/size}`.
+
+The marks are shown small and gray, so the pages stay plain text files.
+
 ## Rename and delete pages
 
 Use the **Page** button, or right-click a page in the list:
@@ -66,7 +75,7 @@ install their package, for example:
 
     sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
 
-Words inside `[[links]]` and `{#bookmarks}`, web addresses, and words with numbers are not checked.
+Words inside `[[links]]`, `{#bookmarks}` and `{size 24}` marks, web addresses, and words with numbers are not checked.
 
 ## Open other .txt files
 

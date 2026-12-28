@@ -27,12 +27,13 @@ pub struct Word {
 ///
 /// A word is letters, with ' or ’ allowed between letters ("don't").
 /// Words with digits or underscores (like "abc123"), web addresses, and
-/// anything inside a [[link]] or a {#bookmark} are skipped.
+/// anything inside a [[link]], a {#bookmark} or a {size 24} are skipped.
 pub fn words(text: &str) -> Vec<Word> {
     let chars: Vec<char> = text.chars().collect();
     let links = crate::storage::find_links(text).into_iter().map(|l| (l.start, l.end));
     let marks = crate::bookmarks::find(text).into_iter().map(|b| (b.start, b.end));
-    let skip: Vec<(usize, usize)> = links.chain(marks).collect();
+    let sizes = crate::format::find_sizes(text).into_iter().flat_map(|s| [(s.start, s.text), (s.text_end, s.end)]);
+    let skip: Vec<(usize, usize)> = links.chain(marks).chain(sizes).collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {

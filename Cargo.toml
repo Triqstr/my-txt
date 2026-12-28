@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.5.10"
+version = "0.5.11"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"
@@ -33,7 +33,7 @@ priority = "optional"
 extended-description = """\
 My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
 can have sub-pages, linked with [[Page name]]. It has bookmarks you can \
-link to from any page, search, autosave, \
+link to from any page, titles and text sizes, search, autosave, \
 import of Word documents, \
 font and size choices, dark mode, and an update checker."""
 # $auto adds the libraries the program uses (GTK 4).

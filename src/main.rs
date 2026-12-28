@@ -4,6 +4,7 @@
 mod autocopy;
 mod bookmarks;
 mod docx;
+mod format;
 mod help;
 mod import;
 mod settings;
