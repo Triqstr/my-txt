@@ -187,9 +187,29 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 - Click a result to open the page; the matching words are selected.
 - Press Escape, or empty the box, to see the whole page list again.
 
+- To look for words in the open page only, or to change them, use Find and replace below.
+
+## Find and replace
+
+Find words in the page (or opened file) you have open, and change them to other words.
+
+- Open it with Ctrl+H, or click the Page button, then Find and replace. A bar opens above the text. If you highlight some words first, they are already filled in.
+- Type in the Find box. Every place where the words are turns yellow, the one you are at turns orange, and beside the box you see, for example, 3 of 12.
+- Go to the next place with Enter, F3 or the down arrow, and to the one before with Shift+Enter, Shift+F3 or the up arrow. After the last one it goes on from the top.
+- Replace: type the new words in the Replace with box and press Enter, or click Replace. This changes the orange one and goes to the next. To skip one, go to the next place instead.
+- Replace all changes every one in this page at once. The message line says how many. Your other pages are not changed.
+- Leave the Replace with box empty to take the words out.
+- Take it back: press Ctrl+Z. It takes back a whole Replace all in one go.
+- Match case finds only words with the same upper and lower case letters: soup doesn't find Soup.
+- Whole words doesn't find words inside longer ones: cake doesn't find cakes or pancake. The new words are always put in just as you typed them.
+- Close the bar with Escape or its × button. F3 opens it again with the same words.
+- Titles, sizes and bookmarks stay as they are when you change their words. The words of a link such as [[#Name|other words]] can be changed too.
+- The name in a [[Page name]] or [[#Name]] link is found but never replaced, because the link would stop working. The message line says how many were left alone. To change a page's name together with the links to it, use Rename page (F2). With the marks shown (Ctrl+M), the marks are found too, but not replaced either.
+- In a file that is open read-only you can find words, but not replace them.
+
 ## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list. Import files, Backups, Phone sync and Empty trash are in the same menu.
+Use the Page button, or right-click a page in the list. Find and replace, Import files, Backups, Phone sync and Empty trash are in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.

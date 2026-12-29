@@ -159,6 +159,12 @@ My TXT checks the file before every save. If another program changed it:
 - With no starting click, **Ctrl**+double-click selects from the left margin
   to the click, and **Alt**+double-click from the click to the right margin.
 
+## Find and replace
+
+**Page → Find and replace…** (Ctrl+H) opens a bar above the text to find words in the
+open page and change them, one at a time or all at once, with **Match case** and
+**Whole words**. Ctrl+Z takes it back. Names in links are left alone, so links keep working.
+
 ## Copy text by highlighting it
 
 Turn on **Copy highlighted text** in Settings, and text you highlight in a
@@ -166,7 +172,7 @@ page is copied as soon as you let go, without Ctrl+C. It is off to begin with.
 
 ## Project status
 
-Version 0.5: sub-pages, links, bookmarks, autosave, search, Back, Settings
+Version 0.5: sub-pages, links, bookmarks, autosave, search, find and replace, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file,
 importing .txt files and Word documents as pages, automatic backups,
@@ -336,6 +342,7 @@ To try it without touching your real notes, point it at a scratch folder:
 - Ctrl+K: link to a bookmark
 - F2: rename the page
 - Ctrl+F: search all pages (Escape clears the search)
+- Ctrl+H: find and replace in the open page (F3: next, Shift+F3: previous, Escape closes it)
 - Alt+Left: go back to the previous page
 - Ctrl+Plus / Ctrl+Minus: bigger or smaller text
 - F11: full screen on or off

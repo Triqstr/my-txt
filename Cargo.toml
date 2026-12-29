@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.5.21"
+version = "0.5.22"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"
@@ -38,7 +38,7 @@ priority = "optional"
 extended-description = """\
 My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
 can have sub-pages, linked with [[Page name]]. It has bookmarks you can \
-link to from any page, titles and text sizes, search, autosave, \
+link to from any page, titles and text sizes, search, find and replace, autosave, \
 automatic backups, \
 sync to an Android phone, \
 import of Word documents, \

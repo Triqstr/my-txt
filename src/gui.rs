@@ -16,6 +16,7 @@ use gtk::prelude::*;
 use crate::autocopy;
 use crate::backup::{self, Backup, CopyOutcome, Keep, Outcome};
 use crate::bookmarks;
+use crate::find;
 use crate::format;
 use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
@@ -63,6 +64,34 @@ struct State {
     autosave_pending: bool,
     /// Pages visited before this one, for the Back button.
     history: Vec<String>,
+}
+
+/// The Find and replace bar above the text.
+struct FindBar {
+    bar: gtk::Grid,
+    query: gtk::Entry,
+    with: gtk::Entry,
+    match_case: gtk::CheckButton,
+    whole_words: gtk::CheckButton,
+    count: gtk::Label,
+    previous: gtk::Button,
+    next: gtk::Button,
+    replace: gtk::Button,
+    replace_all: gtk::Button,
+    close: gtk::Button,
+    /// Yellow behind every place where the words are.
+    tag: gtk::TextTag,
+    /// Orange behind the one that is highlighted now.
+    current_tag: gtk::TextTag,
+    /// Those places, in order. Empty while the bar is closed.
+    matches: RefCell<Vec<find::Match>>,
+    /// The match we went to last: (start, end). Highlighting words in a box of the bar takes
+    /// the highlight off the page (GTK allows only one), so that can't be relied on.
+    went_to: Cell<(i32, i32)>,
+    /// Where typing in the Find box starts looking.
+    from: Cell<i32>,
+    /// How many of the newest changes were made by Replace, so Ctrl+Z in the bar takes those back.
+    replaced: Cell<u32>,
 }
 
 struct Ui {
@@ -127,6 +156,7 @@ struct Ui {
     /// True once dark mode has been set (on or off) by My TXT.
     dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
+    find: FindBar,
     back_button: gtk::Button,
     status: gtk::Label,
     state: RefCell<State>,
@@ -256,7 +286,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page, import files, backups, phone sync, or empty the trash")
+        .tooltip_text("Rename or delete this page, find and replace, import files, backups, phone sync, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -312,6 +342,9 @@ fn build_window(app: &gtk::Application) {
     let page_menu = gio::Menu::new();
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
+    let find_section = gio::Menu::new();
+    find_section.append(Some("Find and replace…"), Some("win.find-replace"));
+    page_menu.append_section(None, &find_section);
     let import_section = gio::Menu::new();
     import_section.append(Some("Import files (.txt, Word)…"), Some("win.import-files"));
     page_menu.append_section(None, &import_section);
@@ -405,6 +438,11 @@ fn build_window(app: &gtk::Application) {
         .underline_rgba(&gtk::gdk::RGBA::new(0.88, 0.11, 0.14, 1.0))
         .build();
     buffer.tag_table().add(&spell_tag);
+    // Black on yellow can be read in dark mode too.
+    let found_tag = gtk::TextTag::builder().name("found").background("#f9e27d").foreground("#000000").build();
+    buffer.tag_table().add(&found_tag);
+    let current_tag = gtk::TextTag::builder().name("found-now").background("#ff8c1a").foreground("#000000").build();
+    buffer.tag_table().add(&current_tag);
     let select_mark = buffer.create_mark(Some("mytxt-select-mark"), &buffer.start_iter(), true);
     let text_scroll = gtk::ScrolledWindow::builder()
         .child(&text_view)
@@ -426,6 +464,8 @@ fn build_window(app: &gtk::Application) {
         .build();
     let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
     right.append(&tabs_bar);
+    let find_bar = find_bar(found_tag, current_tag);
+    right.append(&find_bar.bar);
     right.append(&text_scroll);
 
     let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
@@ -486,6 +526,7 @@ fn build_window(app: &gtk::Application) {
         phone_refresh: RefCell::new(None),
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
+        find: find_bar,
         back_button: back_button.clone(),
         status,
         state: RefCell::new(State {
@@ -525,6 +566,10 @@ fn build_window(app: &gtk::Application) {
             ui.highlight_links();
             ui.show_formatting();
             ui.schedule_spell_check();
+            if !ui.own_edit.get() {
+                ui.find.replaced.set(0); // Ctrl+Z is about something else now
+            }
+            ui.find_matches();
             let start_timer = {
                 let mut st = ui.state.borrow_mut();
                 if st.loading {
@@ -603,6 +648,8 @@ fn build_window(app: &gtk::Application) {
         text_view.add_controller(click);
     }
 
+    ui.connect_find_bar();
+
     // Selecting with the mouse and Ctrl or Alt:
     //   click where the text starts, then Ctrl+click (or Ctrl+double-click) where it ends;
     //   or click where it ends, then Alt+click (or Alt+double-click) where it starts.
@@ -651,6 +698,10 @@ fn build_window(app: &gtk::Application) {
             .contains(&key);
             if !modifier_key {
                 ui.mark_active.set(false);
+            }
+            if key == Key::Escape && ui.find.bar.is_visible() {
+                ui.close_find_bar();
+                return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
@@ -847,6 +898,18 @@ fn build_window(app: &gtk::Application) {
         add_action("find", &["<Control>f"], Box::new(move || {
             search.grab_focus();
         }));
+    }
+    {
+        let ui = ui.clone();
+        add_action("find-replace", &["<Control>h"], Box::new(move || ui.open_find_bar()));
+    }
+    {
+        let ui = ui.clone();
+        add_action("find-next", &["F3"], Box::new(move || ui.find_again(true)));
+    }
+    {
+        let ui = ui.clone();
+        add_action("find-previous", &["<Shift>F3"], Box::new(move || ui.find_again(false)));
     }
     {
         let ui = ui.clone();
@@ -1199,6 +1262,78 @@ fn back_up_now(
     Ok(BackupReport { made, copied })
 }
 
+/// The Find and replace bar, closed.
+fn find_bar(tag: gtk::TextTag, current_tag: gtk::TextTag) -> FindBar {
+    let entry = |tip: &str| gtk::Entry::builder().hexpand(true).width_chars(10).tooltip_text(tip).build();
+    // Clicking a button leaves the cursor in the box, so Enter and Escape go on working.
+    let button = |words: &str, tip: &str| {
+        gtk::Button::builder().label(words).tooltip_text(tip).focus_on_click(false).build()
+    };
+    let icon = |name: &str, tip: &str| {
+        gtk::Button::builder().icon_name(name).tooltip_text(tip).focus_on_click(false).build()
+    };
+    let check = |words: &str, tip: &str| {
+        gtk::CheckButton::builder().label(words).tooltip_text(tip).focus_on_click(false).build()
+    };
+    let label = |words: &str| gtk::Label::builder().label(words).xalign(0.0).build();
+    let f = FindBar {
+        bar: gtk::Grid::builder()
+            .row_spacing(4)
+            .column_spacing(6)
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(6)
+            .margin_bottom(6)
+            .visible(false)
+            .build(),
+        query: entry("What to look for in this page. Enter goes to the next place, Shift+Enter to the one before."),
+        with: entry("What to put in its place. Leave it empty to take the words out."),
+        match_case: check("Match case", "Only find words with the same upper and lower case letters"),
+        whole_words: check("Whole words", "Don't find it inside a longer word"),
+        // Always as wide, so the buttons stay where they are.
+        count: gtk::Label::builder().xalign(0.0).width_chars(13).build(),
+        previous: icon("go-up-symbolic", "The one before (Shift+F3)"),
+        next: icon("go-down-symbolic", "The next one (F3)"),
+        replace: button("Replace", "Replace this one and go to the next"),
+        replace_all: button("Replace all", "Replace every one in this page"),
+        close: icon("window-close-symbolic", "Close (Escape)"),
+        tag,
+        current_tag,
+        matches: RefCell::new(Vec::new()),
+        went_to: Cell::new((0, 0)),
+        from: Cell::new(0),
+        replaced: Cell::new(0),
+    };
+    let row = |parts: &[&gtk::Widget]| {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        for part in parts {
+            row.append(*part);
+        }
+        row
+    };
+    let space = gtk::Box::builder().hexpand(true).build();
+    let find_row = row(&[
+        f.previous.upcast_ref(),
+        f.next.upcast_ref(),
+        f.count.upcast_ref(),
+        space.upcast_ref(),
+        f.close.upcast_ref(),
+    ]);
+    let replace_row = row(&[
+        f.replace.upcast_ref(),
+        f.replace_all.upcast_ref(),
+        f.match_case.upcast_ref(),
+        f.whole_words.upcast_ref(),
+    ]);
+    f.bar.attach(&label("Find"), 0, 0, 1, 1);
+    f.bar.attach(&f.query, 1, 0, 1, 1);
+    f.bar.attach(&find_row, 2, 0, 1, 1);
+    f.bar.attach(&label("Replace with"), 0, 1, 1, 1);
+    f.bar.attach(&f.with, 1, 1, 1, 1);
+    f.bar.attach(&replace_row, 2, 1, 1, 1);
+    f
+}
+
 /// Moves the place that GTK passed to an insert-text or delete-range signal.
 /// The Rust wrapper only hands out copies of it.
 fn set_iter_of_signal(arg: &glib::Value, place: &gtk::TextIter) {
@@ -1398,6 +1533,8 @@ impl Ui {
         // A file this user may not change opens read-only, so typing can't be lost.
         let writable = !external || textfile::is_writable(std::path::Path::new(id));
         self.text_view.set_editable(writable);
+        self.find.from.set(0);
+        self.find_matches();
         if external {
             self.add_tab(id);
             let mut msg = format!("Opened {id}. It stays in the tabs above the text until you close it (×).");
@@ -3063,6 +3200,7 @@ impl Ui {
     fn show_marks(&self, show: bool) {
         self.change_settings(|s| s.show_marks = show);
         self.show_formatting();
+        self.find_matches();
         self.set_status(if show {
             "Marks are shown. Ctrl+M hides them again."
         } else {
@@ -3133,6 +3271,26 @@ impl Ui {
         }
     }
 
+    /// Makes the text in the editor `new`, by replacing only the part that is different, as one
+    /// step for Undo. Returns false if it was the same already.
+    fn change_text(&self, new: &str) -> bool {
+        let (a, b): (Vec<char>, Vec<char>) = (self.editor_text().chars().collect(), new.chars().collect());
+        if a == b {
+            return false;
+        }
+        let same_start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let same_end = a[same_start..].iter().rev().zip(b[same_start..].iter().rev()).take_while(|(x, y)| x == y).count();
+        let mut from = self.buffer.iter_at_offset(same_start as i32);
+        let mut to = self.buffer.iter_at_offset((a.len() - same_end) as i32);
+        self.own_edit.set(true);
+        self.buffer.begin_user_action();
+        self.buffer.delete(&mut from, &mut to);
+        self.buffer.insert(&mut from, &b[same_start..b.len() - same_end].iter().collect::<String>());
+        self.buffer.end_user_action();
+        self.own_edit.set(false);
+        true
+    }
+
     /// Changes the look of the highlighted text (or the text at the cursor) with one of the
     /// functions in format.rs. Returns false if this text can't be changed.
     fn change_look(&self, change: impl FnOnce(&str, usize, usize) -> format::Edited) -> bool {
@@ -3148,20 +3306,7 @@ impl Ui {
         let (start, end) = self.highlighted_range().unwrap_or((cursor, cursor));
         let new = change(&old, start as usize, end as usize);
 
-        // Replace only the part that is different, as one step for Undo.
-        let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.text.chars().collect());
-        let same_start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-        let same_end = a[same_start..].iter().rev().zip(b[same_start..].iter().rev()).take_while(|(x, y)| x == y).count();
-        if a != b {
-            let mut from = self.buffer.iter_at_offset(same_start as i32);
-            let mut to = self.buffer.iter_at_offset((a.len() - same_end) as i32);
-            self.own_edit.set(true);
-            self.buffer.begin_user_action();
-            self.buffer.delete(&mut from, &mut to);
-            self.buffer.insert(&mut from, &b[same_start..b.len() - same_end].iter().collect::<String>());
-            self.buffer.end_user_action();
-            self.own_edit.set(false);
-        }
+        self.change_text(&new.text);
         self.buffer.select_range(
             &self.buffer.iter_at_offset(new.end as i32),
             &self.buffer.iter_at_offset(new.start as i32),
@@ -4078,6 +4223,294 @@ impl Ui {
             self.buffer.copy_clipboard(&self.text_view.clipboard());
             self.set_status(&autocopy::copied_message(&text));
         }
+    }
+
+    /// What the boxes and buttons of the Find and replace bar do.
+    fn connect_find_bar(self: &Rc<Self>) {
+        let f = &self.find;
+        {
+            let ui = self.clone();
+            f.query.connect_changed(move |_| {
+                ui.find.replaced.set(0);
+                ui.look_from_start();
+            });
+        }
+        for check in [&f.match_case, &f.whole_words] {
+            let ui = self.clone();
+            check.connect_toggled(move |_| ui.look_from_start());
+        }
+        {
+            let ui = self.clone();
+            f.with.connect_changed(move |_| ui.find.replaced.set(0));
+        }
+        {
+            let ui = self.clone();
+            f.query.connect_activate(move |_| ui.go_to_match(true));
+        }
+        {
+            let ui = self.clone();
+            f.with.connect_activate(move |_| ui.replace_match());
+        }
+        for (button, forward) in [(&f.previous, false), (&f.next, true)] {
+            let ui = self.clone();
+            button.connect_clicked(move |_| ui.go_to_match(forward));
+        }
+        {
+            let ui = self.clone();
+            f.replace.connect_clicked(move |_| ui.replace_match());
+        }
+        {
+            let ui = self.clone();
+            f.replace_all.connect_clicked(move |_| ui.replace_all());
+        }
+        {
+            let ui = self.clone();
+            f.close.connect_clicked(move |_| ui.close_find_bar());
+        }
+        {
+            // "3 of 12" follows the highlighted text.
+            let ui = self.clone();
+            self.buffer.connect_mark_set(move |buffer, _, mark| {
+                if *mark == buffer.get_insert() || *mark == buffer.selection_bound() {
+                    ui.show_match_count();
+                }
+            });
+        }
+        let ui = self.clone();
+        let keys = gtk::EventControllerKey::new();
+        // Before the boxes see the key: Ctrl+Z would undo typing in the box instead of the replacing.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            use gtk::gdk::{Key, ModifierType};
+            let ctrl = mods.contains(ModifierType::CONTROL_MASK);
+            let shift = mods.contains(ModifierType::SHIFT_MASK);
+            let replaced = ui.find.replaced.get();
+            if key == Key::Escape {
+                ui.close_find_bar();
+            } else if matches!(key, Key::Return | Key::KP_Enter) && shift {
+                ui.go_to_match(false);
+            } else if key == Key::z && ctrl && replaced > 0 {
+                ui.find.replaced.set(replaced - 1);
+                ui.buffer.undo();
+                ui.show_cursor();
+                ui.set_status("Took the last replacing back");
+            } else {
+                return glib::Propagation::Proceed;
+            }
+            glib::Propagation::Stop
+        });
+        f.bar.add_controller(keys);
+    }
+
+    /// "Find and replace…" (Ctrl+H). Highlighted words are what to look for.
+    fn open_find_bar(&self) {
+        let f = &self.find;
+        let was_open = f.bar.is_visible();
+        f.bar.set_visible(true);
+        let selected = self.buffer.selection_bounds();
+        f.from.set(self.find_place().0);
+        let words = selected
+            .map(|(start, end)| self.buffer.text(&start, &end, !self.marks_hidden()).to_string())
+            .filter(|w| !w.trim().is_empty() && !w.contains('\n'));
+        match words {
+            Some(words) if words != f.query.text() => f.query.set_text(&words), // this looks for it too
+            _ if !was_open => self.look_from_start(),
+            _ => {}
+        }
+        f.query.grab_focus(); // this highlights what is in the box, so typing replaces it
+    }
+
+    fn close_find_bar(&self) {
+        self.find.bar.set_visible(false);
+        self.find_matches();
+        self.text_view.grab_focus();
+    }
+
+    /// F3 and Shift+F3, which also work while the bar is closed.
+    fn find_again(&self, forward: bool) {
+        if self.find.query.text().is_empty() {
+            self.open_find_bar();
+            return;
+        }
+        if !self.find.bar.is_visible() {
+            self.find.bar.set_visible(true);
+            self.find_matches();
+        }
+        self.go_to_match(forward);
+    }
+
+    /// Finds the words again after the text or the choices have changed, and colours them.
+    fn find_matches(&self) {
+        let f = &self.find;
+        let query = f.query.text();
+        let matches = if f.bar.is_visible() && !query.is_empty() {
+            let options = find::Options { match_case: f.match_case.is_active(), whole_words: f.whole_words.is_active() };
+            find::find(&self.editor_text(), &query, options, self.marks_hidden(), self.shows_formatting())
+        } else {
+            Vec::new()
+        };
+        let mut places: Vec<(usize, usize)> = Vec::new();
+        for &(start, end) in matches.iter().flat_map(|m| &m.pieces) {
+            match places.last_mut() {
+                Some(last) if last.1 == start => last.1 = end, // GTK sees tags side by side as one
+                _ => places.push((start, end)),
+            }
+        }
+        self.set_tagged(&f.tag, &places);
+        *f.matches.borrow_mut() = matches;
+        self.show_match_count();
+    }
+
+    /// The highlighted text, or else the match we went to if the cursor is still there,
+    /// or else just the cursor.
+    fn find_place(&self) -> (i32, i32) {
+        let cursor = self.buffer.cursor_position();
+        let went_to = self.find.went_to.get();
+        self.highlighted_range().unwrap_or(if went_to.1 == cursor { went_to } else { (cursor, cursor) })
+    }
+
+    /// Which of the matches we are at, if we are at one.
+    fn current_match(&self) -> Option<usize> {
+        let (start, end) = self.find_place();
+        let matches = self.find.matches.borrow();
+        let i = matches.partition_point(|m| m.start() < start as usize);
+        matches.get(i).filter(|m| (m.start(), m.end()) == (start as usize, end as usize)).map(|_| i)
+    }
+
+    /// "3 of 12" beside the Find box. The buttons only work when there is something to do.
+    fn show_match_count(&self) {
+        let f = &self.find;
+        let current = self.current_match();
+        let place = current.map(|i| (f.matches.borrow()[i].start(), f.matches.borrow()[i].end()));
+        self.set_tagged(&f.current_tag, place.as_slice());
+        if !f.bar.is_visible() {
+            return;
+        }
+        let total = f.matches.borrow().len();
+        f.count.set_text(&match (total, current) {
+            (0, _) if f.query.text().is_empty() => String::new(),
+            (0, _) => "Not found".to_string(),
+            (_, Some(i)) => format!("{} of {total}", i + 1),
+            (_, None) => format!("{total} found"),
+        });
+        for button in [&f.previous, &f.next] {
+            button.set_sensitive(total > 0);
+        }
+        for button in [&f.replace, &f.replace_all] {
+            button.set_sensitive(total > 0 && self.text_view.is_editable());
+        }
+    }
+
+    /// While typing in the Find box: goes to the first place from where the cursor was.
+    fn look_from_start(&self) {
+        self.find_matches();
+        let from = self.find.from.get() as usize;
+        let i = self.find.matches.borrow().partition_point(|m| m.start() < from);
+        let total = self.find.matches.borrow().len();
+        if total > 0 {
+            self.select_match(if i < total { i } else { 0 });
+        }
+    }
+
+    fn select_match(&self, i: usize) {
+        let place = self.find.matches.borrow().get(i).map(|m| (m.start() as i32, m.end() as i32));
+        let Some((start, end)) = place else { return };
+        self.find.went_to.set((start, end));
+        self.buffer.select_range(&self.buffer.iter_at_offset(end), &self.buffer.iter_at_offset(start));
+        self.show_match_count();
+        self.mark_active.set(false);
+        self.show_cursor();
+    }
+
+    /// Scrolls to the cursor, once GTK has laid out the text.
+    fn show_cursor(&self) {
+        let view = self.text_view.clone();
+        let mark = self.buffer.get_insert();
+        glib::idle_add_local_once(move || view.scroll_to_mark(&mark, 0.1, false, 0.0, 0.0));
+    }
+
+    /// Goes to the next place, or the one before. After the last one it starts again at the top.
+    fn go_to_match(&self, forward: bool) {
+        let (start, end) = self.find_place();
+        let (next, wrapped) = {
+            let matches = self.find.matches.borrow();
+            let total = matches.len();
+            if total == 0 {
+                if !self.find.query.text().is_empty() {
+                    self.set_status(&format!("\"{}\" is not in this page", self.find.query.text()));
+                }
+                return;
+            }
+            if forward {
+                let i = matches.partition_point(|m| m.start() < end as usize);
+                if i < total { (i, false) } else { (0, true) }
+            } else {
+                match matches.partition_point(|m| m.end() <= start as usize) {
+                    0 => (total - 1, true),
+                    i => (i - 1, false),
+                }
+            }
+        };
+        self.select_match(next);
+        self.find.from.set(self.find.went_to.get().0);
+        self.set_status(match (wrapped, forward) {
+            (true, true) => "Reached the end of the page; went on from the top",
+            (true, false) => "Reached the top of the page; went on from the end",
+            _ => "",
+        });
+    }
+
+    /// Replace: the highlighted place, and then goes to the next one.
+    fn replace_match(&self) {
+        if self.page_to_edit().is_none() {
+            return;
+        }
+        let Some(i) = self.current_match() else {
+            self.go_to_match(true); // first show which one it will be
+            return;
+        };
+        let one = [self.find.matches.borrow()[i].clone()];
+        let done = find::replace(&self.editor_text(), &one, &self.find.with.text(), self.shows_formatting());
+        if done.count == 0 {
+            self.go_to_match(true);
+            self.set_status("Left that one alone: it is part of a link's name or a mark");
+            return;
+        }
+        let after = done.position(one[0].end());
+        self.put_replaced(&done, after);
+        if self.find.matches.borrow().is_empty() {
+            self.set_status("Replaced. That was the last one.");
+        } else {
+            self.go_to_match(true);
+            if self.status.text().is_empty() {
+                self.set_status("Replaced");
+            }
+        }
+    }
+
+    /// Replace all: every place in this page, as one step for Undo.
+    fn replace_all(&self) {
+        if self.page_to_edit().is_none() {
+            return;
+        }
+        let matches = self.find.matches.borrow().clone();
+        let done = find::replace(&self.editor_text(), &matches, &self.find.with.text(), self.shows_formatting());
+        if done.count > 0 {
+            let cursor = done.position(self.buffer.cursor_position() as usize);
+            self.put_replaced(&done, cursor);
+        }
+        self.set_status(&find::replaced_message(done.count, done.left));
+    }
+
+    /// Puts the text after replacing in the editor, with the cursor at `cursor`.
+    fn put_replaced(&self, done: &find::Replaced, cursor: usize) {
+        if self.change_text(&done.text) {
+            self.find.replaced.set(self.find.replaced.get() + 1);
+        }
+        self.find.went_to.set((0, 0)); // the text there is different now
+        self.buffer.place_cursor(&self.buffer.iter_at_offset(cursor as i32));
+        self.mark_active.set(false);
+        self.show_cursor();
     }
 
     /// Selects the first place `query` appears in the page and scrolls to it.
