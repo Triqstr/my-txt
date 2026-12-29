@@ -401,7 +401,7 @@ impl Notebook {
 
     /// A folder name in `.trash` that isn't used yet, named by date and time,
     /// such as "2026-12-18 15.47.12 UTC". The folder is not made here.
-    fn new_trash_folder(&self) -> PathBuf {
+    pub fn new_trash_folder(&self) -> PathBuf {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())

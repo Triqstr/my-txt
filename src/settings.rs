@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 pub const MIN_SIZE: f64 = 6.0;
 pub const MAX_SIZE: f64 = 72.0;
 
+/// The highest number that can be chosen for backups to keep.
+pub const MAX_BACKUPS: u32 = 999;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Font for the text you type, as a font name such as "DejaVu Sans Mono 12".
@@ -35,6 +38,17 @@ pub struct Settings {
     pub copy_on_highlight: bool,
     /// Show the marks of titles, sizes and bookmarks, such as `# ` and `{size 24}`, in the text.
     pub show_marks: bool,
+    /// Make a backup of the notes on every day they have changed.
+    pub auto_backup: bool,
+    /// A second folder that gets a copy of each backup, such as one on another drive.
+    /// Empty means no second copies.
+    pub backup_copy_folder: String,
+    /// Delete backups that are more than the two numbers below allow.
+    pub delete_old_backups: bool,
+    /// How many of the newest backups to keep (at least 1).
+    pub keep_newest_backups: u32,
+    /// For how many months to keep one backup of each month as well.
+    pub keep_monthly_backups: u32,
 }
 
 impl Default for Settings {
@@ -50,6 +64,11 @@ impl Default for Settings {
             spell_language: String::new(),
             copy_on_highlight: false,
             show_marks: false,
+            auto_backup: true,
+            backup_copy_folder: String::new(),
+            delete_old_backups: true,
+            keep_newest_backups: 14,
+            keep_monthly_backups: 12,
         }
     }
 }
@@ -99,6 +118,16 @@ impl Settings {
                 "spell_language" => s.spell_language = value.to_string(),
                 "copy_on_highlight" => s.copy_on_highlight = parse_bool(value).unwrap_or(s.copy_on_highlight),
                 "show_marks" => s.show_marks = parse_bool(value).unwrap_or(s.show_marks),
+                "auto_backup" => s.auto_backup = parse_bool(value).unwrap_or(s.auto_backup),
+                "backup_copy_folder" => s.backup_copy_folder = value.to_string(),
+                "delete_old_backups" => s.delete_old_backups = parse_bool(value).unwrap_or(s.delete_old_backups),
+                // A number that can't be read keeps the usual one, so a slip never deletes backups.
+                "keep_newest_backups" => {
+                    s.keep_newest_backups = value.parse().map_or(s.keep_newest_backups, |n: u32| n.clamp(1, MAX_BACKUPS))
+                }
+                "keep_monthly_backups" => {
+                    s.keep_monthly_backups = value.parse().map_or(s.keep_monthly_backups, |n: u32| n.min(MAX_BACKUPS))
+                }
                 _ => {}
             }
         }
@@ -117,7 +146,12 @@ impl Settings {
              spell_check = {}\n\
              spell_language = {}\n\
              copy_on_highlight = {}\n\
-             show_marks = {}\n",
+             show_marks = {}\n\
+             auto_backup = {}\n\
+             backup_copy_folder = {}\n\
+             delete_old_backups = {}\n\
+             keep_newest_backups = {}\n\
+             keep_monthly_backups = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
@@ -127,7 +161,12 @@ impl Settings {
             self.spell_check,
             one_line(&self.spell_language),
             self.copy_on_highlight,
-            self.show_marks
+            self.show_marks,
+            self.auto_backup,
+            one_line(&self.backup_copy_folder),
+            self.delete_old_backups,
+            self.keep_newest_backups,
+            self.keep_monthly_backups
         )
     }
 
@@ -207,6 +246,26 @@ mod tests {
     }
 
     #[test]
+    fn backups_are_on_unless_turned_off() {
+        assert!(Settings::default().auto_backup);
+        assert!(Settings::parse("dark_mode = true\n").auto_backup, "also with an older settings file");
+        assert!(!Settings::parse("auto_backup = false\n").auto_backup);
+        assert_eq!(Settings::default().backup_copy_folder, "");
+    }
+
+    #[test]
+    fn a_slip_in_the_number_of_backups_never_deletes_them_all() {
+        let numbers = |text: &str| {
+            let s = Settings::parse(text);
+            (s.keep_newest_backups, s.keep_monthly_backups)
+        };
+        assert_eq!(numbers(""), (14, 12), "also with an older settings file");
+        assert_eq!(numbers("keep_newest_backups = 30\nkeep_monthly_backups = 0\n"), (30, 0));
+        assert_eq!(numbers("keep_newest_backups = 0\n"), (1, 12));
+        assert_eq!(numbers("keep_newest_backups = -5\nkeep_monthly_backups = lots\n"), (14, 12));
+    }
+
+    #[test]
     fn an_older_settings_file_leaves_automatic_copying_off() {
         assert!(!Settings::parse("dark_mode = true\n").copy_on_highlight);
         assert!(Settings::parse("copy_on_highlight = true\n").copy_on_highlight);
@@ -227,6 +286,11 @@ mod tests {
             spell_language: "de_DE".into(),
             copy_on_highlight: true,
             show_marks: true,
+            auto_backup: false,
+            backup_copy_folder: "/run/media/john/My drive/MyTXT-backups".into(),
+            delete_old_backups: false,
+            keep_newest_backups: 5,
+            keep_monthly_backups: 0,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);

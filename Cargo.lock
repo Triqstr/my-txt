@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "my-txt"
-version = "0.5.16"
+version = "0.5.19"
 dependencies = [
  "gtk4",
  "roxmltree",

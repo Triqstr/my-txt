@@ -138,6 +138,7 @@ mod tests {
             "Place a bookmark here", "Link to a bookmark", "{#Name}", "[[#Name]]",
             "Import files", "Import .txt files", "Top of the list", "Google Docs", ".docx", "Headings become titles", "Import copies .txt files and Word documents", "Copy highlighted text",
             "another program", "Keep my text", "Use the other text", "Not now", "Latin-1",
+            "Automatic backups", "Back up now", "MyTXT-backups", "Extra copy", "Choose folder", "Restore", "Open folder", "Stop extra copies", "Keep the newest", "One a month for",
         ] {
             assert!(HELP_TEXT.contains(words), "HELP.md does not mention {words}");
         }

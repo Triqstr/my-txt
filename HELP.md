@@ -189,11 +189,38 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 
 ## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list. Import files and Empty trash are in the same menu.
+Use the Page button, or right-click a page in the list. Import files, Backups and Empty trash are in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
-- Empty trash: deletes everything in the .trash folder for good, after asking. The question says how many files there are, and you can't get them back afterwards. The trash holds pages you deleted and texts you chose not to keep; your other pages are not touched. If a file from the trash is open in a tab, its tab is closed first. My TXT never empties the trash by itself.
+- Empty trash: deletes everything in the .trash folder for good, after asking. The question says how many files there are, and you can't get them back from the trash afterwards. The trash holds pages you deleted and texts you chose not to keep; your other pages are not touched. If a file from the trash is open in a tab, its tab is closed first. My TXT never empties the trash by itself.
+
+## Backups
+
+My TXT makes a backup of all your notes by itself, on every day they have changed. You don't have to do anything for it. To see your backups, click the Page button, then Backups, or open Settings and click Backups.
+
+- When: a few seconds after you start My TXT, and while it stays open it looks again every 10 minutes. There is at most one automatic backup a day, and none if nothing changed since the last one. So it holds your notes as they were when you started that day; what you type later is in the next one.
+- Back up now makes one straight away, for example before a big change. If your notes are the same as in the newest backup, it makes no second copy and says that they are already backed up.
+- Kept in: the folder MyTXT-backups in your home folder, beside MyTXT. It is not inside MyTXT, so your backups don't go to your phone with your notes. Open folder shows it.
+- Each backup is one .zip file named by its date and time, such as MyTXT 2026-12-28 16.30.05.zip. It holds all your pages as ordinary .txt files, so you can open it without My TXT too. Each one is checked right after it is made.
+- Extra copy: click Choose folder and pick a folder on another drive. My TXT makes a folder MyTXT-backups there and copies each new backup to it. This way your notes are safe if the drive in your computer breaks. If the other drive is not connected, nothing goes wrong: the newest backup is copied within 10 minutes after the drive is there again, or the next time you start My TXT. Stop extra copies ends this; the copies already made stay.
+- Delete old backups: you choose how many are kept. Keep the newest is the number of newest backups that stay, from 1 to 999. One a month for keeps the last backup of each month as well, for that many months, so you can go back further; set it to 0 if you don't want that. To begin with these are 14 and 12, which is 25 backups at most.
+- Older ones than that are deleted when the next backup is made, not while you are changing the numbers. The same numbers count for the extra copy. Other files in the folders are never touched.
+- Switch Delete old backups off to keep every backup until you delete it yourself. To keep just one of them for good, copy it to another folder.
+- Not in the backups: the trash, your settings, your dictionary words, and files you opened from other folders (the ones with a tab above the text). To have such a file in the backups, make it a page with Import files (Ctrl+I).
+- Automatic backups can be switched off in the Backups window. Back up now still works then.
+
+Get everything back:
+
+- In the Backups window, click Restore beside the backup you want, then Restore. All your notes are then as they were at that time.
+- This replaces every page. My TXT first makes a backup of your notes as they are now, and moves those pages to the trash, so you can change your mind.
+
+Get one page back:
+
+- In the Backups window, click Open folder and open the .zip file. Take the page's .txt file out of it, for example by dragging it to your desktop.
+- In My TXT choose Page, then Import files (Ctrl+I), and pick that file. If you still have a page with that name, the old one is put beside it as Name (2).
+
+On a new computer: install My TXT, connect the drive with the extra copies, and choose that folder with Choose folder. The backups on it show in the list, and you can click Restore.
 
 ## Spell check
 
@@ -217,6 +244,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Spell check and Spelling language (see Spell check above).
 - Copy highlighted text: copies text as soon as you highlight it (see Copy text by highlighting it above). Off unless you turn it on.
 - Show marks: shows the marks of titles, sizes, bookmarks and links in the text (see Marks in the text above). Off unless you turn it on.
+- Backups: opens the Backups window, with the Automatic backups switch and the folder for the extra copy (see Backups above).
 - Check for updates and Get test versions (see Updates below).
 
 ## Read your notes on an Android phone
@@ -243,9 +271,10 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 
 - Notes: ~/MyTXT (each page is a .txt file).
 - Deleted pages, and texts you chose not to keep: ~/MyTXT/.trash (until you choose Page, then Empty trash)
+- Backups: ~/MyTXT-backups, and the folder you chose for the extra copy
 - Settings: ~/.config/my-txt/settings.conf
 - Your dictionary words: ~/.config/my-txt/words.txt
-- Uninstalling My TXT (sudo apt remove my-txt) keeps your notes and settings.
+- Uninstalling My TXT (sudo apt remove my-txt) keeps your notes, backups and settings.
 
 ## Keys
 

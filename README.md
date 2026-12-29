@@ -1,7 +1,7 @@
 # My TXT
 
 > **Alpha:** The main features work, but so far only the author has used it, so expect bugs and changes.
-> Back up your notes folder (`~/MyTXT`) regularly, and before each update.
+> My TXT backs up your notes every day they change. Keep an extra copy on another drive too (Page → Backups…).
 
 A plain-text notes editor for Sparky Linux. Every page is a `.txt` file in
 your notes folder (`~/MyTXT`), so your notes stay readable in any editor.
@@ -61,6 +61,20 @@ Use the **Page** button, or right-click a page in the list:
   (`~/MyTXT/.trash`), in a folder named by date and time, so you can get
   them back by moving the files back by hand.
 - **Empty trash…** deletes everything in `.trash` for good, after asking.
+
+## Backups
+
+My TXT backs up all your notes by itself, once on every day they have changed, to
+`~/MyTXT-backups`. Each backup is a normal .zip file named by date and time, with your
+pages in it as `.txt` files. **Page → Backups…** shows them, and there you can:
+
+- choose a folder on another drive that gets a copy of each backup (if the drive is not
+  connected, the newest one is copied later),
+- make one right now, and
+- **Restore…** one. Your notes as they are then are backed up first and moved to the trash.
+
+You choose how many are kept: at first the newest 14 and one a month for 12 months.
+Older ones are deleted when a new one is made, or never, if you switch that off.
 
 ## Spell check
 
@@ -149,7 +163,7 @@ page is copied as soon as you let go, without Ctrl+C. It is off to begin with.
 Version 0.5: sub-pages, links, bookmarks, autosave, search, Back, Settings
 (fonts, dark mode, start maximized or full screen), a .deb package with
 an icon and menu entry, Check for updates, opening any .txt file,
-importing .txt files and Word documents as pages,
+importing .txt files and Word documents as pages, automatic backups,
 Ctrl/Alt click selecting, and copying text by highlighting it.
 
 My TXT is **alpha**. I have used it every day for my own notes since I made it
@@ -164,13 +178,9 @@ from one version to the next.
 
 ### Back up your notes
 
-My TXT does not make backups for you. Close it, then copy your notes folder:
-
-    cp -a ~/MyTXT ~/MyTXT-backup-$(date +%F-%H%M)
-
-This makes a dated copy in your home folder. Keep a copy on another disk too.
-Files you opened from other folders are not in `~/MyTXT`, so back those up separately.
-To get a page back, close My TXT and copy its `.txt` file from the backup into `~/MyTXT`.
+My TXT makes backups in `~/MyTXT-backups` (see Backups above). That folder is on the same
+drive as your notes, so also choose a folder on another drive for the extra copy.
+Files you opened from other folders are not in the backups, so back those up separately.
 
 ### Report a bug
 
@@ -235,7 +245,7 @@ My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
 
     sudo apt remove my-txt
 
-This removes the program only. Your notes in `~/MyTXT` and your settings
+This removes the program only. Your notes in `~/MyTXT`, your backups and your settings
 are kept; delete those folders yourself if you want them gone.
 
 ## Updates

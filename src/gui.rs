@@ -2,7 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gtk4 as gtk;
@@ -12,6 +14,7 @@ use gtk::pango;
 use gtk::prelude::*;
 
 use crate::autocopy;
+use crate::backup::{self, Backup, CopyOutcome, Keep, Outcome};
 use crate::bookmarks;
 use crate::format;
 use crate::help::{self, DONATE_URL};
@@ -29,6 +32,16 @@ const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
 
 /// How many pages the Back button remembers.
 const HISTORY_LIMIT: usize = 50;
+
+/// How soon after the start My TXT looks if a backup is due, and how often after that.
+const FIRST_BACKUP_CHECK: Duration = Duration::from_secs(3);
+const BACKUP_CHECK: Duration = Duration::from_secs(10 * 60);
+
+/// How long Back up now can't be clicked after it has said what it did.
+const BACK_UP_AGAIN: Duration = Duration::from_millis(1500);
+
+/// True while a backup is being made or put back, so there is only one at a time.
+static BACKUP_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// What the window is showing right now.
 struct State {
@@ -96,6 +109,12 @@ struct Ui {
     collapsed: RefCell<std::collections::HashSet<String>>,
     /// True while `select_mark` counts: from a plain click until the next key press.
     mark_active: Cell<bool>,
+    /// The day of the last look at whether a backup was due, such as `2026-12-28`.
+    backup_checked: RefCell<String>,
+    /// True once a window has told about a backup that went wrong, so it doesn't keep coming back.
+    backup_trouble_told: Cell<bool>,
+    /// Shows the newest facts, and a message, in the Backups window while it is open.
+    backups_refresh: RefCell<Option<Rc<dyn Fn(&str)>>>,
     /// True once dark mode has been set (on or off) by My TXT.
     dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
@@ -228,7 +247,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page, import files, or empty the trash")
+        .tooltip_text("Rename or delete this page, import files, backups, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -280,13 +299,16 @@ fn build_window(app: &gtk::Application) {
     new_button.set_popover(Some(&new_popover));
     let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
 
-    // "Page" menu: rename or delete the page that is open, import files, and empty the trash.
+    // "Page" menu: rename or delete the page that is open, import files, backups, and empty the trash.
     let page_menu = gio::Menu::new();
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
     let import_section = gio::Menu::new();
     import_section.append(Some("Import files (.txt, Word)…"), Some("win.import-files"));
     page_menu.append_section(None, &import_section);
+    let backup_section = gio::Menu::new();
+    backup_section.append(Some("Backups…"), Some("win.backups"));
+    page_menu.append_section(None, &backup_section);
     // In its own part of the menu, because it isn't about the open page.
     let trash_section = gio::Menu::new();
     trash_section.append(Some("Empty trash…"), Some("win.empty-trash"));
@@ -445,6 +467,9 @@ fn build_window(app: &gtk::Application) {
         open_files_path: settings::config_path().with_file_name(".open-files"),
         tabs_box,
         tabs_bar,
+        backup_checked: RefCell::new(String::new()),
+        backup_trouble_told: Cell::new(false),
+        backups_refresh: RefCell::new(None),
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
@@ -901,6 +926,10 @@ fn build_window(app: &gtk::Application) {
     }
     {
         let ui = ui.clone();
+        add_action("backups", &[], Box::new(move || ui.show_backups()));
+    }
+    {
+        let ui = ui.clone();
         add_action("settings", &["<Control>comma"], Box::new(move || ui.show_settings()));
     }
     {
@@ -1030,6 +1059,104 @@ fn build_window(app: &gtk::Application) {
     window.present();
     ui.text_view.grab_focus();
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
+
+    // Automatic backups: soon after the start, and now and then after that, for when
+    // My TXT stays open overnight or the drive for the extra copy is connected later.
+    {
+        let ui = ui.clone();
+        glib::timeout_add_local_once(FIRST_BACKUP_CHECK, move || ui.back_up(false));
+    }
+    let ui = ui.clone();
+    glib::timeout_add_local(BACKUP_CHECK, move || {
+        ui.back_up(false);
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The computer's date and time now, as it is used in the name of a backup.
+fn backup_stamp() -> String {
+    glib::DateTime::now_local()
+        .and_then(|t| t.format("%Y-%m-%d %H.%M.%S"))
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+/// The local date and time of a file.
+fn local_time(t: std::time::SystemTime) -> Option<(u16, u8, u8, u8, u8, u8)> {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    let t = glib::DateTime::from_unix_local(secs).ok()?;
+    Some((
+        t.year() as u16,
+        t.month() as u8,
+        t.day_of_month() as u8,
+        t.hour() as u8,
+        t.minute() as u8,
+        t.second() as u8,
+    ))
+}
+
+/// A backup's date for people: `Monday 28 December 2026, 16:30:05`. With the seconds, so
+/// two backups made right after each other can be told apart.
+fn backup_date(b: &Backup) -> String {
+    let n = |range: std::ops::Range<usize>| b.stamp[range].parse::<i32>().unwrap_or(0);
+    glib::DateTime::from_local(n(0..4), n(5..7), n(8..10), n(11..13), n(14..16), n(17..19).into())
+        .and_then(|t| t.format("%A %-d %B %Y, %H:%M:%S"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|_| b.stamp.clone())
+}
+
+/// `1 file`, `2 files`.
+fn count_files(n: usize) -> String {
+    if n == 1 { "1 file".to_string() } else { format!("{n} files") }
+}
+
+/// A path with the home folder written as `~`.
+fn short_path(path: &Path) -> String {
+    match std::env::var_os("HOME").and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// What a round of backing up did.
+struct BackupReport {
+    /// `None` if no backup was due.
+    made: Option<Outcome>,
+    /// `None` if there is no second folder.
+    copied: Option<std::io::Result<CopyOutcome>>,
+}
+
+/// Makes a backup if `due` says so, copies the newest one to the second folder, and
+/// deletes backups that are too old. Runs beside the window, because it can take a while.
+///
+/// `keep` says how many to keep; `None` keeps them all.
+fn back_up_now(
+    root: &Path,
+    second: Option<&Path>,
+    stamp: &str,
+    due: bool,
+    keep: Option<Keep>,
+) -> std::io::Result<BackupReport> {
+    let tidy = |folder: &Path| {
+        if let Some(keep) = keep {
+            let _ = backup::tidy(root, folder, keep);
+        }
+    };
+    let folder = backup::default_folder(root);
+    let made = if due { Some(backup::make(root, &folder, stamp, local_time)?) } else { None };
+    // Old backups only go once there is a new, complete one. If they can't be deleted
+    // now, they are next time.
+    if matches!(&made, Some(Outcome::Made { skipped, .. }) if skipped.is_empty()) {
+        tidy(&folder);
+    }
+    let copied = second.map(|s| {
+        let result = backup::copy_newest(root, &folder, s);
+        if matches!(result, Ok(CopyOutcome::Copied)) {
+            tidy(s);
+        }
+        result
+    });
+    Ok(BackupReport { made, copied })
 }
 
 /// Moves the place that GTK passed to an insert-text or delete-range signal.
@@ -1618,6 +1745,573 @@ impl Ui {
             Ok(()) => format!("Trash emptied ({files} deleted)"),
             Err(e) => format!("Some of the trash could not be deleted: {e}"),
         });
+    }
+
+    /// Where the notes are.
+    fn notes_folder(&self) -> PathBuf {
+        self.state.borrow().notebook.root().to_path_buf()
+    }
+
+    /// The folder on another drive that gets a copy of each backup, if one was chosen.
+    fn second_backup_folder(&self) -> Option<PathBuf> {
+        let folder = self.settings.borrow().backup_copy_folder.clone();
+        (!folder.is_empty()).then(|| PathBuf::from(folder))
+    }
+
+    /// How many backups to keep, or `None` to keep them all.
+    fn backups_to_keep(&self) -> Option<Keep> {
+        let s = self.settings.borrow();
+        s.delete_old_backups.then_some(Keep {
+            newest: s.keep_newest_backups as usize,
+            months: s.keep_monthly_backups as usize,
+        })
+    }
+
+    /// Makes a backup beside the window, so typing can go on. `asked`: someone clicked Back
+    /// up now, so do it now and say what came of it. Otherwise only when one is due: once a
+    /// day, if the notes changed since the last one.
+    fn back_up(self: &Rc<Self>, asked: bool) {
+        if !asked && !self.settings.borrow().auto_backup {
+            return;
+        }
+        if asked && !self.save() {
+            return;
+        }
+        if BACKUP_BUSY.swap(true, Ordering::SeqCst) {
+            if asked {
+                self.set_status("A backup is already being made");
+            }
+            return;
+        }
+        let root = self.notes_folder();
+        let second = self.second_backup_folder();
+        let keep = self.backups_to_keep();
+        let stamp = backup_stamp();
+        let today = stamp.get(..10).unwrap_or_default().to_string();
+        let looked = !today.is_empty() && *self.backup_checked.borrow() == today;
+        if asked {
+            self.set_status("Backing up your notes…");
+        }
+        // Keeps My TXT going until the backup is done, also if the window is closed meanwhile.
+        let hold = self.window.application().map(|a| a.hold());
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            let day = today.clone();
+            let result = gio::spawn_blocking(move || {
+                let due = asked || {
+                    let all = backup::list(&root, &backup::default_folder(&root))?;
+                    !looked && !all.iter().any(|b| b.day() == day)
+                };
+                back_up_now(&root, second.as_deref(), &stamp, due, keep)
+            })
+            .await
+            .unwrap_or_else(|_| Err(std::io::Error::other("the backup stopped unexpectedly")));
+            BACKUP_BUSY.store(false, Ordering::SeqCst);
+            if result.is_ok() {
+                *ui.backup_checked.borrow_mut() = today;
+            }
+            ui.report_backup(result, asked);
+            let refresh = ui.backups_refresh.borrow().clone();
+            if let Some(refresh) = refresh {
+                refresh(&ui.status.text());
+            }
+            drop(hold);
+        });
+    }
+
+    /// Says what a round of backing up did. Trouble gets a window of its own, once.
+    fn report_backup(&self, result: std::io::Result<BackupReport>, asked: bool) {
+        let folder = short_path(&backup::default_folder(&self.notes_folder()));
+        let second = self.second_backup_folder().map(|s| short_path(&s)).unwrap_or_default();
+        let mut said = Vec::new();
+        let mut trouble = Vec::new();
+        match result {
+            Err(e) => trouble.push(format!("Your notes could not be backed up to {folder}: {e}")),
+            Ok(report) => {
+                match report.made {
+                    Some(Outcome::Made { files, skipped, .. }) => {
+                        said.push(format!("Backed up your notes ({}) to {folder}", count_files(files)));
+                        if !skipped.is_empty() {
+                            let names: Vec<String> = skipped.iter().take(10).map(|n| format!("• {n}")).collect();
+                            let more = skipped.len().saturating_sub(10);
+                            let more = if more > 0 { format!("\n• and {more} more") } else { String::new() };
+                            trouble.push(format!(
+                                "A backup was made, but these could not be read and are not in it:\n{}{more}",
+                                names.join("\n")
+                            ));
+                        }
+                    }
+                    Some(Outcome::Unchanged(b)) if asked => {
+                        said.push(format!(
+                            "Your notes are already backed up: they are the same as in the newest backup, of {}",
+                            backup_date(&b)
+                        ));
+                    }
+                    _ => {}
+                }
+                match report.copied {
+                    Some(Ok(CopyOutcome::Copied)) => said.push(format!("Copied the newest backup to {second}")),
+                    Some(Ok(CopyOutcome::NotConnected)) if !said.is_empty() => {
+                        said.push("The drive for the extra copy is not connected".to_string());
+                    }
+                    Some(Err(e)) => trouble.push(format!("The extra copy could not be made in {second}: {e}")),
+                    _ => {}
+                }
+            }
+        }
+        // Someone who just changed such a file would think the change was backed up.
+        let open = self.state.borrow().current.clone().filter(|id| textfile::is_external(id));
+        if let Some(file) = open.filter(|_| asked) {
+            said.push(format!(
+                "The file you have open, {}, is NOT in the backups, because it is not in your notes folder. \
+                 To include it, make it a page with Import files (Ctrl+I)",
+                short_path(Path::new(&file))
+            ));
+        }
+        if !trouble.is_empty() {
+            self.set_status(trouble[0].lines().next().unwrap_or_default());
+            if asked || !self.backup_trouble_told.replace(true) {
+                self.tell("Backup", &trouble.join("\n\n"));
+            }
+        } else if !said.is_empty() {
+            self.set_status(&said.join(". "));
+        }
+    }
+
+    /// "Backups…": where the backups are, the extra copy, Back up now, and putting one back.
+    fn show_backups(self: &Rc<Self>) {
+        let win = gtk::Window::builder()
+            .title("Backups")
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(560)
+            .build();
+        let grid = gtk::Grid::builder()
+            .row_spacing(12)
+            .column_spacing(18)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let label = |text: &str| gtk::Label::builder().label(text).xalign(0.0).yalign(0.0).build();
+        let wrapped = || {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .max_width_chars(44)
+                .hexpand(true)
+                .build()
+        };
+        let root = self.notes_folder();
+        let folder = backup::default_folder(&root);
+
+        let auto = gtk::Switch::builder()
+            .active(self.settings.borrow().auto_backup)
+            .halign(gtk::Align::Start)
+            .tooltip_text("A backup of all your notes on every day they changed")
+            .build();
+        {
+            let ui = self.clone();
+            auto.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.auto_backup = on);
+                ui.back_up(false);
+            });
+        }
+        grid.attach(&label("Automatic backups"), 0, 0, 1, 1);
+        grid.attach(&auto, 1, 0, 1, 1);
+
+        // Where they are.
+        let place = wrapped();
+        place.set_text(&short_path(&folder));
+        let open = gtk::Button::builder().label("Open folder").halign(gtk::Align::Start).build();
+        {
+            let ui = self.clone();
+            let folder = folder.clone();
+            open.connect_clicked(move |_| {
+                let uri = gio::File::for_path(&folder).uri();
+                if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE) {
+                    ui.tell("Backups", &format!("Could not open {}: {e}", folder.display()));
+                }
+            });
+        }
+        let place_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        place_box.append(&place);
+        place_box.append(&open);
+        grid.attach(&label("Kept in"), 0, 1, 1, 1);
+        grid.attach(&place_box, 1, 1, 1, 1);
+
+        // The extra copy.
+        let second_place = wrapped();
+        let choose = gtk::Button::with_label("Choose folder…");
+        let stop = gtk::Button::with_label("Stop extra copies");
+        let second_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        second_buttons.append(&choose);
+        second_buttons.append(&stop);
+        let second_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        second_box.append(&second_place);
+        second_box.append(&second_buttons);
+        grid.attach(&label("Extra copy"), 0, 2, 1, 1);
+        grid.attach(&second_box, 1, 2, 1, 1);
+        {
+            let ui = self.clone();
+            let win = win.clone();
+            choose.connect_clicked(move |_| ui.choose_second_backup_folder(&win));
+        }
+        {
+            let ui = self.clone();
+            stop.connect_clicked(move |_| {
+                ui.change_settings(|s| s.backup_copy_folder.clear());
+                let refresh = ui.backups_refresh.borrow().clone();
+                if let Some(refresh) = refresh {
+                    refresh("There will be no more extra copies. The ones already made stay.");
+                }
+            });
+        }
+
+        // How many to keep. Nothing is deleted while the numbers are being changed, only
+        // when the next backup is made, so passing a low number on the way does no harm.
+        let delete_old = gtk::Switch::builder()
+            .active(self.settings.borrow().delete_old_backups)
+            .halign(gtk::Align::Start)
+            .tooltip_text("Off: every backup is kept until you delete it yourself")
+            .build();
+        let number = |value: u32, lowest: u32| {
+            let spin = gtk::SpinButton::with_range(lowest.into(), settings::MAX_BACKUPS.into(), 1.0);
+            spin.set_value(value.into());
+            spin
+        };
+        let newest = number(self.settings.borrow().keep_newest_backups, 1);
+        let monthly = number(self.settings.borrow().keep_monthly_backups, 0);
+        let numbers = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        for (before, spin, after) in [
+            ("Keep the newest", &newest, "backups"),
+            ("and one a month for", &monthly, "months"),
+        ] {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            line.append(&gtk::Label::builder().label(before).xalign(0.0).width_chars(18).build());
+            line.append(spin);
+            line.append(&gtk::Label::new(Some(after)));
+            numbers.append(&line);
+        }
+        let keep_text = wrapped();
+        keep_text.add_css_class("dim-label");
+        let show_keep: Rc<dyn Fn()> = {
+            let ui = self.clone();
+            let (numbers, keep_text) = (numbers.clone(), keep_text.clone());
+            Rc::new(move || {
+                let keep = ui.backups_to_keep();
+                numbers.set_sensitive(keep.is_some());
+                keep_text.set_text(&match keep.map(Keep::at_most) {
+                    Some(1) => "Only the newest backup is kept. Older ones go when the next one is made.".to_string(),
+                    Some(n) => format!("That is {n} backups at most. Older ones go when the next one is made."),
+                    None => "Every backup is kept. Now and then, check that the drive has room.".to_string(),
+                });
+            })
+        };
+        show_keep();
+        {
+            let (ui, show_keep) = (self.clone(), show_keep.clone());
+            delete_old.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.delete_old_backups = on);
+                show_keep();
+            });
+        }
+        {
+            let (ui, show_keep) = (self.clone(), show_keep.clone());
+            newest.connect_value_changed(move |n| {
+                let n = n.value_as_int() as u32;
+                ui.change_settings(|s| s.keep_newest_backups = n);
+                show_keep();
+            });
+        }
+        monthly.connect_value_changed({
+            let ui = self.clone();
+            move |n| {
+                let n = n.value_as_int() as u32;
+                ui.change_settings(|s| s.keep_monthly_backups = n);
+                show_keep();
+            }
+        });
+        let keep_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        keep_box.append(&delete_old);
+        keep_box.append(&numbers);
+        keep_box.append(&keep_text);
+        grid.attach(&label("Delete old backups"), 0, 3, 1, 1);
+        grid.attach(&keep_box, 1, 3, 1, 1);
+
+        // The backups there are.
+        let list = gtk::ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        list.set_valign(gtk::Align::Start);
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .min_content_height(150)
+            .has_frame(true)
+            .vexpand(true)
+            .build();
+        grid.attach(&scroll, 0, 4, 2, 1);
+
+        // What the last click did (the message line of the main window may be covered).
+        let said = wrapped();
+        grid.attach(&said, 0, 5, 2, 1);
+
+        let now = gtk::Button::with_label("Back up now");
+        {
+            let ui = self.clone();
+            now.connect_clicked(move |b| {
+                b.set_sensitive(false); // until a moment after the refresh when it is done
+                ui.back_up(true);
+                if !BACKUP_BUSY.load(Ordering::SeqCst) {
+                    // It could not start, because the open page was not saved. Say why here too.
+                    b.set_sensitive(true);
+                    let refresh = ui.backups_refresh.borrow().clone();
+                    if let Some(refresh) = refresh {
+                        refresh(&ui.status.text());
+                    }
+                }
+            });
+        }
+        let close = gtk::Button::with_label("Close");
+        close.add_css_class("suggested-action");
+        {
+            let win = win.clone();
+            close.connect_clicked(move |_| win.close());
+        }
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        buttons.set_halign(gtk::Align::End);
+        buttons.append(&now);
+        buttons.append(&close);
+        grid.attach(&buttons, 0, 6, 2, 1);
+
+        let refresh: Rc<dyn Fn(&str)> = {
+            let ui = Rc::downgrade(self);
+            let (win, list, now, open) = (win.clone(), list.clone(), now.clone(), open.clone());
+            Rc::new(move |message: &str| {
+                let Some(ui) = ui.upgrade() else { return };
+                said.set_text(message);
+                if message.is_empty() {
+                    now.set_sensitive(!BACKUP_BUSY.load(Ordering::SeqCst));
+                } else {
+                    // Wait a moment, so a second click doesn't replace "Backed up your notes"
+                    // before it can be read.
+                    let now = now.clone();
+                    glib::timeout_add_local_once(BACK_UP_AGAIN, move || {
+                        now.set_sensitive(!BACKUP_BUSY.load(Ordering::SeqCst));
+                    });
+                }
+                open.set_sensitive(folder.is_dir());
+                let second = ui.second_backup_folder();
+                stop.set_visible(second.is_some());
+                second_place.set_text(&match &second {
+                    None => "None yet. Choose a folder on another drive, so your notes are safe if this one breaks."
+                        .to_string(),
+                    Some(s) if s.is_dir() => short_path(s),
+                    Some(s) => format!(
+                        "{}\nNot connected now. The newest backup is copied when the drive is there again.",
+                        short_path(s)
+                    ),
+                });
+                while let Some(row) = list.row_at_index(0) {
+                    list.remove(&row);
+                }
+                let all = match backup::list_both(&root, &folder, second.as_deref()) {
+                    Ok(all) => all,
+                    Err(e) => {
+                        list.append(&gtk::Label::new(Some(&format!("The backups can't be read: {e}"))));
+                        return;
+                    }
+                };
+                if all.is_empty() {
+                    list.append(&gtk::Label::builder().label("No backups yet").margin_top(12).build());
+                }
+                for b in all {
+                    let mut text = format!("{}  ({})", backup_date(&b), backup::size_text(b.size));
+                    if !b.path.starts_with(&folder) {
+                        text.push_str("\nOnly in the extra copy");
+                    }
+                    let line = gtk::Box::builder()
+                        .orientation(gtk::Orientation::Horizontal)
+                        .spacing(12)
+                        .margin_top(4)
+                        .margin_bottom(4)
+                        .margin_start(8)
+                        .margin_end(8)
+                        .build();
+                    line.append(&gtk::Label::builder().label(&text).xalign(0.0).hexpand(true).build());
+                    let put_back = gtk::Button::builder().label("Restore…").valign(gtk::Align::Center).build();
+                    {
+                        let (ui, win) = (ui.clone(), win.clone());
+                        put_back.connect_clicked(move |_| {
+                            win.close();
+                            ui.ask_restore(b.clone());
+                        });
+                    }
+                    line.append(&put_back);
+                    list.append(&line);
+                }
+            })
+        };
+        refresh("");
+        *self.backups_refresh.borrow_mut() = Some(refresh);
+        {
+            let ui = self.clone();
+            win.connect_close_request(move |_| {
+                ui.backups_refresh.borrow_mut().take();
+                // Back to the text, so typing goes on there and not in the toolbar.
+                ui.text_view.grab_focus();
+                glib::Propagation::Proceed
+            });
+        }
+
+        // Escape closes the window.
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.set_child(Some(&grid));
+        win.present();
+        close.grab_focus();
+    }
+
+    /// Picks the folder for the extra copies, and makes the first copy.
+    #[allow(deprecated)] // see pick_files
+    fn choose_second_backup_folder(self: &Rc<Self>, parent: &gtk::Window) {
+        let chooser = gtk::FileChooserNative::new(
+            Some("Folder for the extra copy"),
+            Some(parent),
+            gtk::FileChooserAction::SelectFolder,
+            Some("_Choose"),
+            Some("_Cancel"),
+        );
+        let ui = self.clone();
+        chooser.connect_response(move |chooser, response| {
+            let chosen = chooser.file().and_then(|f| f.path());
+            chooser.destroy();
+            ui.file_chooser.borrow_mut().take();
+            let Some(chosen) = chosen.filter(|_| response == gtk::ResponseType::Accept) else { return };
+            match backup::prepare_copy_folder(&ui.notes_folder(), &chosen) {
+                Ok(dest) => {
+                    ui.change_settings(|s| s.backup_copy_folder = dest.display().to_string());
+                    let refresh = ui.backups_refresh.borrow().clone();
+                    if let Some(refresh) = refresh {
+                        refresh("");
+                    }
+                    ui.back_up(true);
+                }
+                Err(e) => ui.tell("Extra copy", &format!("{} can't be used: {e}", chosen.display())),
+            }
+        });
+        chooser.show();
+        *self.file_chooser.borrow_mut() = Some(chooser);
+    }
+
+    /// "Restore…": asks first.
+    fn ask_restore(self: &Rc<Self>, b: Backup) {
+        let message = format!(
+            "Put all your notes back as they were on {}?\n\n\
+             This replaces every page, also the ones you changed or added since then. \
+             My TXT first makes a backup of your notes as they are now, and moves those pages \
+             to the trash, so you can still get them back.",
+            backup_date(&b)
+        );
+        let ui = self.clone();
+        self.ask("Restore a backup", &message, None, "Restore", true, move |_| ui.restore_backup(b.clone()));
+    }
+
+    fn restore_backup(self: &Rc<Self>, b: Backup) {
+        if !self.save() {
+            return;
+        }
+        if BACKUP_BUSY.swap(true, Ordering::SeqCst) {
+            self.set_status("A backup is being made just now. Try again in a moment.");
+            return;
+        }
+        // Nothing can be typed while the pages are being replaced.
+        let wait = gtk::Window::builder()
+            .title("Restore a backup")
+            .transient_for(&self.window)
+            .modal(true)
+            .resizable(false)
+            .deletable(false)
+            .child(
+                &gtk::Label::builder()
+                    .label("Putting your notes back…")
+                    .margin_top(24)
+                    .margin_bottom(24)
+                    .margin_start(36)
+                    .margin_end(36)
+                    .build(),
+            )
+            .build();
+        wait.connect_close_request(|_| glib::Propagation::Stop);
+        wait.present();
+        let root = self.notes_folder();
+        let trash = self.state.borrow().notebook.new_trash_folder();
+        let stamp = backup_stamp();
+        let date = backup_date(&b);
+        let hold = self.window.application().map(|a| a.hold());
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                backup::make(&root, &backup::default_folder(&root), &stamp, local_time).map_err(|e| {
+                    std::io::Error::new(e.kind(), format!("your notes as they are now could not be backed up first ({e})"))
+                })?;
+                backup::restore(&root, &b.path, &trash)
+            })
+            .await
+            .unwrap_or_else(|_| Err(std::io::Error::other("it stopped unexpectedly")));
+            BACKUP_BUSY.store(false, Ordering::SeqCst);
+            wait.destroy();
+            match result {
+                Ok(files) => {
+                    ui.show_restored_notes();
+                    ui.text_view.grab_focus();
+                    ui.set_status(&format!("Restored your notes of {date} ({})", count_files(files)));
+                }
+                Err(e) => ui.tell("Restore a backup", &format!("The backup was not restored: {e}\n\nYour notes are as they were.")),
+            }
+            drop(hold);
+        });
+    }
+
+    /// After a restore: shows the open page as it is now, or another one if it is gone.
+    fn show_restored_notes(self: &Rc<Self>) {
+        let pages = self.state.borrow().notebook.pages().unwrap_or_default();
+        let current = {
+            let mut st = self.state.borrow_mut();
+            st.history.retain(|h| textfile::is_external(h) || pages.contains(h));
+            if st.current.as_deref().is_some_and(textfile::is_external) {
+                None // A file from outside the notes folder is not touched by a restore.
+            } else {
+                st.dirty = false;
+                Some(st.current.take())
+            }
+        };
+        if let Some(old) = current {
+            let next = old
+                .filter(|p| pages.contains(p))
+                .or_else(|| pages.iter().find(|p| *p == HOME_PAGE).cloned())
+                .or_else(|| pages.first().cloned());
+            if let Some(next) = next {
+                self.open_page(&next, false);
+            }
+        }
+        self.back_button.set_sensitive(!self.state.borrow().history.is_empty());
+        self.reload_list();
     }
 
     fn go_back(self: &Rc<Self>) {
@@ -3494,12 +4188,25 @@ impl Ui {
         grid.attach(&label("Show marks"), 0, 8, 1, 1);
         grid.attach(&show_marks, 1, 8, 1, 1);
 
+        // Backups have a window of their own.
+        let backups = gtk::Button::builder().label("Backups…").halign(gtk::Align::Start).build();
+        {
+            let ui = self.clone();
+            let win = win.clone();
+            backups.connect_clicked(move |_| {
+                win.close();
+                ui.show_backups();
+            });
+        }
+        grid.attach(&label("Backups"), 0, 9, 1, 1);
+        grid.attach(&backups, 1, 9, 1, 1);
+
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 9, 2, 1);
+        grid.attach(&hint, 0, 10, 2, 1);
 
         // Updates.
         let update_status = gtk::Label::builder()
@@ -3601,9 +4308,9 @@ impl Ui {
         let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         update_buttons.append(&check_button);
         update_buttons.append(&install_button);
-        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 10, 2, 1);
-        grid.attach(&label("Updates"), 0, 11, 1, 1);
-        grid.attach(&update_buttons, 1, 11, 1, 1);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 11, 2, 1);
+        grid.attach(&label("Updates"), 0, 12, 1, 1);
+        grid.attach(&update_buttons, 1, 12, 1, 1);
         // Test versions: for trying out changes from Develop before they reach master.
         let tests = gtk::Switch::builder()
             .active(current.test_updates)
@@ -3619,9 +4326,9 @@ impl Ui {
                 install.set_visible(false); // the earlier answer may no longer apply
             });
         }
-        grid.attach(&label("Get test versions"), 0, 12, 1, 1);
-        grid.attach(&tests, 1, 12, 1, 1);
-        grid.attach(&update_status, 0, 13, 2, 1);
+        grid.attach(&label("Get test versions"), 0, 13, 1, 1);
+        grid.attach(&tests, 1, 13, 1, 1);
+        grid.attach(&update_status, 0, 14, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -3647,7 +4354,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 14, 2, 1);
+        grid.attach(&buttons, 0, 15, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

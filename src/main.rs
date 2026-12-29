@@ -2,6 +2,7 @@
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 mod autocopy;
+mod backup;
 mod bookmarks;
 mod docx;
 mod format;
