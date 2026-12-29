@@ -2344,16 +2344,39 @@ impl Ui {
         grid.attach(&last_label, 0, 3, 1, 1);
         grid.attach(&last, 1, 3, 1, 1);
 
+        // The first thing to try when the phone can't get through.
+        let command = format!("sudo ufw allow {}", sync::PORT);
+        let firewall_text = wrapped("If this computer has the ufw firewall, let the phone in once with this command in a terminal:");
+        let command_label = gtk::Label::builder().label(&command).xalign(0.0).selectable(true).build();
+        command_label.add_css_class("monospace");
+        let copy = gtk::Button::with_label("Copy");
+        {
+            let command = command.clone();
+            copy.connect_clicked(move |b| {
+                b.clipboard().set_text(&command);
+                b.set_label("Copied");
+            });
+        }
+        let command_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        command_row.append(&command_label);
+        command_row.append(&copy);
+        let firewall = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        firewall.append(&firewall_text);
+        firewall.append(&command_row);
+        let firewall_label = label("Phone can't connect?");
+        grid.attach(&firewall_label, 0, 4, 1, 1);
+        grid.attach(&firewall, 1, 4, 1, 1);
+
         let note = wrapped("");
         note.add_css_class("dim-label");
-        grid.attach(&note, 0, 4, 2, 1);
+        grid.attach(&note, 0, 5, 2, 1);
 
         let close = gtk::Button::builder().label("Close").halign(gtk::Align::End).build();
         {
             let win = win.clone();
             close.connect_clicked(move |_| win.close());
         }
-        grid.attach(&close, 0, 5, 2, 1);
+        grid.attach(&close, 0, 6, 2, 1);
 
         let refresh: Rc<dyn Fn()> = {
             let ui = Rc::downgrade(self);
@@ -2367,6 +2390,8 @@ impl Ui {
                     address.upcast_ref(),
                     last_label.upcast_ref(),
                     last.upcast_ref(),
+                    firewall_label.upcast_ref(),
+                    firewall.upcast_ref(),
                 ] {
                     w.set_visible(running);
                 }
@@ -2383,8 +2408,9 @@ impl Ui {
                     last.set_text(if when.is_empty() { "Not since My TXT was started" } else { &when });
                     note.set_text(
                         "On your phone, open My TXT, tap Connect to my computer and type the code. You do that once. \
-                         After that, the phone gets your newest notes each time you open My TXT on it, while it is on \
-                         the same network (Wi-Fi) and My TXT is open on this computer.\n\n\
+                         After that, the phone gets your newest notes each time you open My TXT on it. Tap Sync now in \
+                         its menu to update them while it is open. Both have to be on the same network (Wi-Fi), with \
+                         My TXT open on this computer.\n\n\
                          The notes go straight from this computer to the phone, encrypted. The phone only reads them.",
                     );
                 } else {

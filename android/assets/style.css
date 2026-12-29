@@ -66,6 +66,7 @@ button:active, .row:active { background: var(--press); }
 .main:disabled { opacity: .5; }
 .second { border: 1px solid var(--line); border-radius: 8px; padding: 11px 20px; color: var(--link); font-weight: 600; }
 #code { font-family: monospace; font-size: 19px; text-align: center; }
+.command { font-family: monospace; user-select: text; }
 #connect-problem { color: var(--heart); }
 details { margin-top: 24px; }
 summary { color: var(--link); padding: 8px 0; }
@@ -76,7 +77,8 @@ summary { color: var(--link); padding: 8px 0; }
 .prose li { margin: 8px 0; }
 
 #shade { position: fixed; inset: 0; }
-#menu { position: fixed; top: 6px; right: 6px; min-width: 220px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, .3); padding: 6px 0; }
+#menu { position: fixed; top: 6px; right: 6px; min-width: 220px; max-width: min(280px, calc(100% - 12px)); max-height: calc(100% - 12px); overflow-y: auto; background: var(--back); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, .3); padding: 6px 0; }
 #menu button { display: block; width: 100%; min-height: 48px; padding: 0 18px; text-align: left; }
 #menu .version { padding: 8px 18px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; }
+#last-sync { color: var(--ink); }
 #toast { position: fixed; left: 16px; right: 16px; bottom: 68px; margin: auto; width: fit-content; max-width: calc(100% - 32px); background: #30353d; color: #fff; border-radius: 8px; padding: 10px 16px; box-shadow: 0 2px 12px rgba(0, 0, 0, .35); }

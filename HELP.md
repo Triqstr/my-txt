@@ -272,7 +272,7 @@ Set it up once:
 
 From then on:
 
-- The phone gets your newest notes each time you open My TXT on it. Only pages that changed are sent, so it is quick. To get them while the app is open, tap ⋮, then Sync now.
+- The phone gets your newest notes each time you open My TXT on it. Only pages that changed are sent, so it is quick. While the app stays open it doesn't look again by itself; to update your notes then, tap ⋮, then Sync now. The ⋮ menu on the phone says this too, under the time of the last sync.
 - The phone has to be on the same network (Wi-Fi) as the computer, and My TXT has to be open on the computer. When it isn't, the phone shows your notes as they were at the last sync.
 - Pages you rename or delete on the computer are renamed or deleted on the phone too. If the connection breaks off halfway, the phone keeps the notes it had.
 - It goes one way, from the computer to the phone. The phone can't change your notes.
@@ -280,9 +280,9 @@ From then on:
 
 If the phone can't find the computer:
 
+- If the computer has the ufw firewall, it keeps the phone out until you let it in once. Type this in a terminal on the computer: sudo ufw allow 27815. The Phone sync window shows this command too, behind Phone can't connect?, with a Copy button. Then tap Connect again.
 - Check that both are on the same Wi-Fi. A guest network often keeps devices apart.
 - On the phone, tap The computer is not found? on the Connect screen, and type the number behind This computer's address in the Phone sync window, such as 192.168.1.20.
-- If you use a firewall on the computer, let the phone in. For ufw: sudo ufw allow 27815
 - A VPN on the phone or the computer can be in the way. Switch it off to try.
 
 Is it safe?

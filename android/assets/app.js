@@ -210,7 +210,7 @@ const app = (() => {
       const computer = JSON.parse(Phone.computer() || "null");
       $("reload").textContent = computer ? "Sync now" : "Read notes again";
       $("synced").hidden = !computer;
-      if (computer) $("synced").textContent = "Last sync: " + when(computer.synced);
+      if (computer) $("last-sync").textContent = "Last sync: " + when(computer.synced);
     }
     $("menu").hidden = $("shade").hidden = !open;
   }
@@ -351,6 +351,11 @@ const app = (() => {
       $("connect-problem").textContent = problem;
       $("connect-problem").hidden = !problem;
       $("toast").hidden = true;
+      // The usual cause is the computer's firewall, so show what to do about it.
+      if (problem.startsWith("Your computer was not found")) {
+        $("connect-help").open = true;
+        $("connect-help").scrollIntoView({ block: "nearest" });
+      }
       if (problem) return;
       $("code").value = "";
       if (!changed) show(null);

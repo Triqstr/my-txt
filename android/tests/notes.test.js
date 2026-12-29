@@ -97,6 +97,17 @@ test("search does not find or show the markers", () => {
   assert.deepEqual(b.search("times"), [{ page: "Home", line: "Oven times", start: 17, end: 22 }]);
 });
 
+test("the app names the same port and message everywhere", () => {
+  const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
+  const client = read("src/io/github/triqstr/mytxt/SyncClient.java");
+  const port = /static int port = (\d+)/.exec(client)[1];
+  assert.ok(read("../src/sync.rs").includes(`const PORT: u16 = ${port};`));
+  assert.deepEqual([...read("assets/index.html").matchAll(/ufw allow (\d+)/g)].map((m) => m[1]), [port, port]);
+  // app.js shows the firewall command when this message comes.
+  const start = /problem.startsWith\("([^"]+)"\)/.exec(read("assets/app.js"))[1];
+  assert.ok(client.includes(`NOT_FOUND = "${start}`));
+});
+
 test("the version shown in the app is the version of the app", () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
   const version = /android:versionName="([^"]+)"/.exec(read("AndroidManifest.xml"))[1];
