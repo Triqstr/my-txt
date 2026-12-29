@@ -1,12 +1,12 @@
 :root {
   --back: #ffffff; --bar: #f3f4f6; --ink: #1c1f24; --quiet: #5f6773; --line: #dfe2e7;
-  --link: #1558c0; --mark: #9a4b00; --mark-back: #fff0dc; --press: #e6ebf4; --flash: #ffd37a; --heart: #d32f2f;
+  --link: #1558c0; --press: #e6ebf4; --flash: #ffd37a; --heart: #d32f2f;
   --size: 17px;
   color-scheme: light;
 }
 :root.dark {
   --back: #14171b; --bar: #1f2329; --ink: #e6e8eb; --quiet: #a0a8b4; --line: #343a43;
-  --link: #8ab8ff; --mark: #ffbf73; --mark-back: #3a2a14; --press: #2b323c; --flash: #7a5200; --heart: #ff6b6b;
+  --link: #8ab8ff; --press: #2b323c; --flash: #7a5200; --heart: #ff6b6b;
   color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -34,7 +34,6 @@ button:active, .row:active { background: var(--press); }
 .link { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 #text .link { padding: 5px 0; }
 .link.missing { color: var(--quiet); text-decoration-style: dashed; }
-.mark { color: var(--mark); background: var(--mark-back); border-radius: 4px; padding: 1px 5px; }
 .flash { background: var(--flash); border-radius: 4px; }
 #subs { margin-top: 28px; border-top: 1px solid var(--line); }
 #subs h2 { font-size: 14px; color: var(--quiet); font-weight: 600; margin: 12px 0 0; }

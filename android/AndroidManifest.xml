@@ -3,8 +3,8 @@
      uses it, and it only connects to addresses in a home network, never on the internet. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.triqstr.mytxt"
-    android:versionCode="5"
-    android:versionName="0.2.1">
+    android:versionCode="6"
+    android:versionName="0.2.2">
 
     <uses-permission android:name="android.permission.INTERNET" />
 

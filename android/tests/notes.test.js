@@ -97,6 +97,27 @@ test("search does not find or show the markers", () => {
   assert.deepEqual(b.search("times"), [{ page: "Home", line: "Oven times", start: 17, end: 22 }]);
 });
 
+test("search does not find or show bookmarks, whose names are out of sight on the page", () => {
+  const b = book({ "Home": "x\n# {#3rgka5wkwlx8}Chocolate Cake" });
+  assert.deepEqual(b.search("3rgka5"), []);
+  assert.deepEqual(b.search("cake").map((h) => h.line), ["Chocolate Cake"]);
+});
+
+test("going to a bookmark lights up the words beside it", () => {
+  const lit = (text) => {
+    const { start, end } = Notes.wordsAtBookmark(text, Notes.findBookmarks(text)[0].start);
+    return text.slice(start, end).replace(/\{#[^}]*\}/g, "");
+  };
+  assert.equal(lit("a\n{#x}Chocolate Cake\nb"), "Chocolate Cake");
+  assert.equal(lit("Mix it. {#x}Then bake.\nb"), "Then bake.");
+  assert.equal(lit("a\nOven times {#x}\nb"), "Oven times ");
+  assert.equal(lit("a\n{#x}\n\nBlend it\nb"), "Blend it");
+  assert.equal(lit("# {#x}\nBlend it"), "Blend it");
+  assert.equal(lit("a\n{#x}{#y}\nb"), "b");
+  assert.equal(lit("a\n{#x}"), "");
+  assert.equal(lit("{#x}"), "");
+});
+
 test("the app names the same port and message everywhere", () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
   const client = read("src/io/github/triqstr/mytxt/SyncClient.java");

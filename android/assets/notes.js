@@ -113,11 +113,32 @@ const Notes = (() => {
   function blankMarkers(text) {
     let out = "";
     let at = 0;
-    for (const [start, end] of sizeMarkers(findSizes(text))) {
+    const marks = findBookmarks(text).map((b) => [b.start, b.end]);
+    for (const [start, end] of [...sizeMarkers(findSizes(text)), ...marks].sort((a, b) => a[0] - b[0])) {
       out += text.slice(at, start) + "\0".repeat(end - start);
       at = end;
     }
     return out + text.slice(at);
+  }
+
+  /**
+   * The words to light up for the bookmark at `start`, as {start, end}, since the bookmark itself
+   * doesn't show: those behind it on its line, else those before it, else the next line with words.
+   */
+  function wordsAtBookmark(text, start) {
+    const seen = blankMarkers(text);
+    const words = (from, to) => /[^\s\0]/.test(seen.slice(from, to).replace(/^\0*#{1,3} +/, ""));
+    const lineEnd = (at) => (text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at));
+    let end = lineEnd(start);
+    if (words(start, end)) return { start, end };
+    const from = start === 0 ? 0 : text.lastIndexOf("\n", start - 1) + 1;
+    if (words(from, start)) return { start: from, end: start };
+    while (end < text.length) {
+      const next = end + 1;
+      end = lineEnd(next);
+      if (words(next, end)) return { start: next, end };
+    }
+    return { start, end: start };
   }
 
   /** All the pages of a notes folder. `list` holds {id, text} or {id, problem}. */
@@ -202,7 +223,7 @@ const Notes = (() => {
     }
   }
 
-  return { Notebook, findLinks, findBookmarks, findSizes, findHeadings, linkedBookmark, title, parent };
+  return { Notebook, findLinks, findBookmarks, findSizes, findHeadings, wordsAtBookmark, linkedBookmark, title, parent };
 })();
 
 if (typeof module !== "undefined") module.exports = Notes;

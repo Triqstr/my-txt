@@ -41,7 +41,10 @@ const app = (() => {
   // A hidden element forgets its scrolling, so that is remembered here.
   const pageScroll = () => ($("page").hidden ? hiddenScroll : $("page").scrollTop);
 
-  /** Fills in the text, with links and bookmarks. `hit` is a {start, end} to show, if any. */
+  /**
+   * Fills in the text, with its links. `hit` is a {start, end} to show, if any. For a bookmark
+   * it also has `place`, where the bookmark is: that is marked with an empty .place to scroll to.
+   */
   function drawText(hit) {
     const box = $("text");
     box.textContent = "";
@@ -53,10 +56,10 @@ const app = (() => {
     const text = book.text(here);
     const sizes = Notes.findSizes(text);
     const headings = Notes.findHeadings(text);
-    // What is not shown as it is written: links, bookmarks, and the markers of titles and sizes.
+    // What is not shown as it is written: links, and the markers of bookmarks, titles and sizes.
     const parts = [
       ...Notes.findLinks(text).map((l) => ({ ...l, link: true })),
-      ...Notes.findBookmarks(text),
+      ...Notes.findBookmarks(text).map((b) => ({ ...b, hide: true })),
       ...sizes.flatMap((s) => [{ start: s.start, end: s.text, hide: true }, { start: s.textEnd, end: s.end, hide: true }]),
       ...headings.map((h) => ({ start: h.marker, end: h.text, hide: true })),
     ].sort((a, b) => a.start - b.start);
@@ -92,9 +95,10 @@ const app = (() => {
     };
     for (const part of parts) {
       plain(part.start);
+      if (hit && hit.place === part.start) add(make("span", "place"), part.start);
       if (!part.hide) {
-        const el = part.link ? drawLink(part.name, part.words) : make("span", "mark", part.name);
-        if (hit && hit.start >= part.start && hit.start < part.end) el.classList.add("found");
+        const el = drawLink(part.name, part.words);
+        if (hit && hit.start < part.end && hit.end > part.start) el.classList.add("found");
         add(el, part.start);
       }
       at = part.end;
@@ -138,21 +142,26 @@ const app = (() => {
     showBar();
   }
 
-  /** Opens a page, at the place `start` in its text if given. Back returns to where we were. */
-  function go(page, start = null, end = start === null ? null : start + 1) {
+  /**
+   * Opens a page, at the words from `start` to `end` in its text if given, or with only `start`,
+   * at the bookmark there. Back returns to where we were.
+   */
+  function go(page, start = null, end = null) {
     if (here !== null) trail.push({ page: here, scroll: pageScroll() });
     here = page;
     show(null);
-    drawPage(start === null ? null : { start, end });
+    if (start === null) drawPage(null);
+    else drawPage(end === null ? { ...Notes.wordsAtBookmark(book.text(page), start), place: start } : { start, end });
     // Unfold the pages above it, so it is in sight in the list.
     for (let id = Notes.parent(page); id !== null; id = Notes.parent(id)) unfolded.add(id);
     $("page").scrollTop = 0;
-    const found = $("text").querySelector(".found");
-    if (found) {
-      const top = found.getBoundingClientRect().top - $("page").getBoundingClientRect().top;
+    const found = $("text").querySelectorAll(".found");
+    const target = $("text").querySelector(".place") ?? found[0];
+    if (target) {
+      const top = target.getBoundingClientRect().top - $("page").getBoundingClientRect().top;
       $("page").scrollTop = Math.max(0, top - 24);
-      found.classList.add("flash");
-      setTimeout(() => found.classList.remove("flash"), 2500);
+      for (const el of found) el.classList.add("flash");
+      setTimeout(() => { for (const el of found) el.classList.remove("flash"); }, 2500);
     }
   }
 

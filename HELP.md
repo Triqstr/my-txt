@@ -276,9 +276,9 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Get your notes onto the phone with Phone sync (see below).
 - ☰ lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.
 - Titles and sizes show as they do on the computer.
-- Tap a blue link to open its page or go to its bookmark. A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
+- Tap a blue link to open its page or go to its bookmark. The words at a bookmark light up for a moment when you go there; the bookmark itself, such as {#Name}, doesn't show in the text (from version 0.2.2 of the phone app). A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
 - The magnifying glass is Search, for words in all your pages.
-- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Sync now gets your newest notes straight away. Connect to my computer is for connecting the first time, or with a new code. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser. The bottom of the menu says when the last sync was and which version of the app you have.
+- ⋮ is the menu. Bookmarks lists every bookmark; tap one to go there. Bigger text and Smaller text change the size of your notes. Sync now gets your newest notes straight away. Connect to my computer is for connecting the first time, or with a new code. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser. The bottom of the menu says when the last sync was and which version of the app you have.
 - Dark or light follows the phone's own setting.
 
 ## Phone sync
