@@ -189,7 +189,7 @@ You can have a page (or an opened file) in My TXT and change it in another progr
 
 ## Rename and delete pages, and empty the trash
 
-Use the Page button, or right-click a page in the list. Import files, Backups and Empty trash are in the same menu.
+Use the Page button, or right-click a page in the list. Import files, Backups, Phone sync and Empty trash are in the same menu.
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
@@ -245,21 +245,53 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 - Copy highlighted text: copies text as soon as you highlight it (see Copy text by highlighting it above). Off unless you turn it on.
 - Show marks: shows the marks of titles, sizes, bookmarks and links in the text (see Marks in the text above). Off unless you turn it on.
 - Backups: opens the Backups window, with the Automatic backups switch and the folder for the extra copy (see Backups above).
+- Phone sync: opens the Phone sync window (see Phone sync below).
 - Check for updates and Get test versions (see Updates below).
 
 ## Read your notes on an Android phone
 
-There is a separate My TXT app for Android phones (Android 7 or newer). It shows your notes with working links and bookmarks. It only reads: nothing on the phone can change a note, and the app has no access to the internet.
+There is a separate My TXT app for Android phones (Android 7 or newer). It shows your notes with working links and bookmarks. It only reads: nothing on the phone can change a note.
 
 - Install it: open the my-txt-viewer .apk file on the phone. Android asks you to allow installing apps from the place you opened it in.
-- Get your notes onto the phone: copy the whole MyTXT folder from your home folder to the phone, for example into Documents. In the app, tap Choose the MyTXT folder and pick it.
-- Newer notes: copy the folder again to the same place. The app looks for changes each time you open it.
+- Get your notes onto the phone with Phone sync (see below).
 - ☰ lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.
 - Titles and sizes show as they do on the computer.
 - Tap a blue link to open its page or go to its bookmark. A gray link leads to something that isn't in the notes on the phone. The phone's Back button returns to where you were.
 - The magnifying glass is Search, for words in all your pages.
-- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Read notes again reads every page afresh. Choose notes folder picks another folder. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser. The bottom of the menu says which version of the app you have.
+- ⋮ is the menu. Bookmarks lists every bookmark. Bigger text and Smaller text change the size of your notes. Sync now gets your newest notes straight away. Connect to my computer is for connecting the first time, or with a new code. Help explains the app, and Donate opens https://ko-fi.com/futureflow in your web browser. The bottom of the menu says when the last sync was and which version of the app you have.
 - Dark or light follows the phone's own setting.
+
+## Phone sync
+
+Phone sync brings your notes to the My TXT app on your phone by itself, over your own Wi-Fi. It needs version 0.2.0 or newer of the phone app. It is off until you switch it on.
+
+Set it up once:
+
+- On the computer, click the Page button, then Phone sync, or open Settings and click Phone sync. Switch on Sync with my phone. The window shows a connection code.
+- On the phone, open My TXT, tap Connect to my computer, type the code and tap Connect. Small letters are fine and the dashes come by themselves.
+
+From then on:
+
+- The phone gets your newest notes each time you open My TXT on it. Only pages that changed are sent, so it is quick. To get them while the app is open, tap ⋮, then Sync now.
+- The phone has to be on the same network (Wi-Fi) as the computer, and My TXT has to be open on the computer. When it isn't, the phone shows your notes as they were at the last sync.
+- Pages you rename or delete on the computer are renamed or deleted on the phone too. If the connection breaks off halfway, the phone keeps the notes it had.
+- It goes one way, from the computer to the phone. The phone can't change your notes.
+- Last sync in the Phone sync window says when a phone last got your notes, and the message line says so when it happens.
+
+If the phone can't find the computer:
+
+- Check that both are on the same Wi-Fi. A guest network often keeps devices apart.
+- On the phone, tap The computer is not found? on the Connect screen, and type the number behind This computer's address in the Phone sync window, such as 192.168.1.20.
+- If you use a firewall on the computer, let the phone in. For ufw: sudo ufw allow 27815
+- A VPN on the phone or the computer can be in the way. Switch it off to try.
+
+Is it safe?
+
+- Your notes go straight from the computer to the phone, encrypted, and never pass through the internet. Only a phone that has the connection code can get them. Trash, settings, backups and files you opened from other folders are not sent.
+- New code: if you lose your phone, or someone else has seen the code, click New code. The old code then stops working, and you type the new one on your own phone. Notes that are already on the lost phone stay on it.
+- Switch Sync with my phone off to stop it. The phone keeps the notes it has.
+
+Without Wi-Fi: you can also copy the whole MyTXT folder from your home folder to the phone, for example into Documents. In the phone app, tap Choose the MyTXT folder, or ⋮, then Choose notes folder, and pick it. For newer notes, delete the old folder on the phone and copy it again; the app looks for changes each time you open it, and Read notes again in the ⋮ menu reads every page afresh. After you have connected to the computer, the copied folder is not used any more and you can delete it from the phone.
 
 ## Updates
 
@@ -274,6 +306,7 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 - Backups: ~/MyTXT-backups, and the folder you chose for the extra copy
 - Settings: ~/.config/my-txt/settings.conf
 - Your dictionary words: ~/.config/my-txt/words.txt
+- The connection code for your phone: ~/.config/my-txt/phone-code
 - Uninstalling My TXT (sudo apt remove my-txt) keeps your notes, backups and settings.
 
 ## Keys

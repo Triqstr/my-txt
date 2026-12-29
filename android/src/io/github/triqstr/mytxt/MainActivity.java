@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
+        // The internet permission is only for SyncClient. The page itself never loads anything.
+        web.getSettings().setBlockNetworkLoads(true);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
@@ -136,10 +138,54 @@ public class MainActivity extends Activity {
     }
 
     private void refresh(boolean everything) {
-        String folder = settings().getString("folder", null);
-        if (folder != null) {
+        SharedPreferences s = settings();
+        String folder = s.getString("folder", null);
+        if (s.contains("code")) {
+            sync(s.getString("code", ""), "", s.getString("address", ""), everything);
+        } else if (folder != null) {
             load(Uri.parse(folder), everything, everything);
         }
+    }
+
+    /**
+     * Gets the notes from the computer in the background, then tells the page. Only pages
+     * that changed are sent. Until everything is here, the notes stay as they were.
+     *
+     * @param typed the address the user typed, or ""
+     * @param last  where the computer was the last time, or ""
+     * @param asked the user asked for this, so say how it went
+     */
+    private void sync(final String code, final String typed, final String last, final boolean asked) {
+        if (asked) {
+            call("app.reading()");
+        }
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                String problem = "";
+                boolean changed = false;
+                boolean tell = asked;
+                try (SyncClient computer = SyncClient.connect(code, typed, last)) {
+                    // Pages that came from a folder on the phone don't count as known.
+                    boolean known = settings().contains("code") && !notes.isEmpty();
+                    String fresh = NoteStore.load(computer, known ? new JSONObject(notes) : null).toString();
+                    changed = !fresh.equals(notes);
+                    if (changed) {
+                        writeCopy(fresh);
+                    }
+                    notes = fresh;
+                    settings().edit().remove("folder").putString("code", code)
+                            .putString("address", computer.address()).putString("computer", computer.computer())
+                            .putLong("synced", System.currentTimeMillis()).apply();
+                    computer.done();
+                } catch (IOException | JSONException e) {
+                    problem = e.getMessage() == null ? "The notes could not be read." : e.getMessage();
+                    // Being away from home is normal, but this never gets better by itself.
+                    tell |= e instanceof SyncClient.WrongCode;
+                }
+                call("app.loaded(" + changed + ", " + tell + ", " + JSONObject.quote(problem) + ")");
+            }
+        });
     }
 
     /**
@@ -165,7 +211,8 @@ public class MainActivity extends Activity {
                     notes = fresh;
                     // The choice counts only once the folder has been read, so a wrong pick
                     // leaves the old notes in place.
-                    settings().edit().putString("folder", folder.toString()).apply();
+                    settings().edit().remove("code").remove("address").remove("computer").remove("synced")
+                            .putString("folder", folder.toString()).apply();
                     if (changed) {
                         writeCopy(fresh);
                     }
@@ -225,7 +272,7 @@ public class MainActivity extends Activity {
             worker.execute(new Runnable() {
                 @Override
                 public void run() {
-                    if (settings().contains("folder")) {
+                    if (settings().contains("folder") || settings().contains("code")) {
                         notes = readCopy();
                     }
                     call("app.start(" + isDark() + ")");
@@ -243,6 +290,32 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String notes() {
             return notes;
+        }
+
+        /** The computer the notes come from, as {"name", "synced"}, or "" if they come from a folder. */
+        @JavascriptInterface
+        public String computer() {
+            SharedPreferences s = settings();
+            if (!s.contains("code")) {
+                return "";
+            }
+            try {
+                return new JSONObject().put("name", s.getString("computer", ""))
+                        .put("synced", s.getLong("synced", 0)).toString();
+            } catch (JSONException e) {
+                return "";
+            }
+        }
+
+        /** Connects to the computer that shows this code. The address can be empty. */
+        @JavascriptInterface
+        public void connect(final String code, final String address) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    sync(code, address, "", true);
+                }
+            });
         }
 
         @JavascriptInterface

@@ -21,6 +21,7 @@ use crate::help::{self, DONATE_URL};
 use crate::settings::{self, FontParts, Settings};
 use crate::spell::{self, Speller};
 use crate::storage::{self, LoadedPage, Notebook, HOME_PAGE};
+use crate::sync;
 use crate::textfile::{self, Encoding, SaveOutcome};
 use crate::updater::{self, CheckResult};
 
@@ -115,6 +116,14 @@ struct Ui {
     backup_trouble_told: Cell<bool>,
     /// Shows the newest facts, and a message, in the Backups window while it is open.
     backups_refresh: RefCell<Option<Rc<dyn Fn(&str)>>>,
+    /// Answers your phone while phone sync is on (see sync.rs).
+    phone_server: RefCell<Option<sync::Server>>,
+    /// Why phone sync could not start, or empty.
+    phone_trouble: RefCell<String>,
+    /// When a phone last got the notes since My TXT started, in words, or empty.
+    phone_last: RefCell<String>,
+    /// Shows the newest facts in the Phone sync window while it is open.
+    phone_refresh: RefCell<Option<Rc<dyn Fn()>>>,
     /// True once dark mode has been set (on or off) by My TXT.
     dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
@@ -247,7 +256,7 @@ fn build_window(app: &gtk::Application) {
         .build();
     let page_button = gtk::MenuButton::builder()
         .label("Page")
-        .tooltip_text("Rename or delete this page, import files, backups, or empty the trash")
+        .tooltip_text("Rename or delete this page, import files, backups, phone sync, or empty the trash")
         .build();
     let save_button = gtk::Button::builder()
         .icon_name("document-save-symbolic")
@@ -299,7 +308,7 @@ fn build_window(app: &gtk::Application) {
     new_button.set_popover(Some(&new_popover));
     let (link_popover, link_entry, link_add) = name_popover("Sub-page name", "Add link");
 
-    // "Page" menu: rename or delete the page that is open, import files, backups, and empty the trash.
+    // "Page" menu: rename or delete the page that is open, import files, backups, phone sync, and empty the trash.
     let page_menu = gio::Menu::new();
     page_menu.append(Some("Rename page…"), Some("win.rename-page"));
     page_menu.append(Some("Delete page…"), Some("win.delete-page"));
@@ -308,6 +317,7 @@ fn build_window(app: &gtk::Application) {
     page_menu.append_section(None, &import_section);
     let backup_section = gio::Menu::new();
     backup_section.append(Some("Backups…"), Some("win.backups"));
+    backup_section.append(Some("Phone sync…"), Some("win.phone-sync"));
     page_menu.append_section(None, &backup_section);
     // In its own part of the menu, because it isn't about the open page.
     let trash_section = gio::Menu::new();
@@ -470,6 +480,10 @@ fn build_window(app: &gtk::Application) {
         backup_checked: RefCell::new(String::new()),
         backup_trouble_told: Cell::new(false),
         backups_refresh: RefCell::new(None),
+        phone_server: RefCell::new(None),
+        phone_trouble: RefCell::new(String::new()),
+        phone_last: RefCell::new(String::new()),
+        phone_refresh: RefCell::new(None),
         dark_applied: std::cell::Cell::new(false),
         search: search.clone(),
         back_button: back_button.clone(),
@@ -930,6 +944,10 @@ fn build_window(app: &gtk::Application) {
     }
     {
         let ui = ui.clone();
+        add_action("phone-sync", &[], Box::new(move || ui.show_phone_sync()));
+    }
+    {
+        let ui = ui.clone();
         add_action("settings", &["<Control>comma"], Box::new(move || ui.show_settings()));
     }
     {
@@ -1060,6 +1078,13 @@ fn build_window(app: &gtk::Application) {
     ui.text_view.grab_focus();
     UI.with(|u| *u.borrow_mut() = Some(ui.clone()));
 
+    // Phone sync, if it was left on.
+    ui.run_phone_sync();
+    let trouble = ui.phone_trouble.borrow().clone();
+    if !trouble.is_empty() {
+        ui.set_status(&trouble);
+    }
+
     // Automatic backups: soon after the start, and now and then after that, for when
     // My TXT stays open overnight or the drive for the extra copy is connected later.
     {
@@ -1103,6 +1128,21 @@ fn backup_date(b: &Backup) -> String {
         .and_then(|t| t.format("%A %-d %B %Y, %H:%M:%S"))
         .map(|s| s.to_string())
         .unwrap_or_else(|_| b.stamp.clone())
+}
+
+/// Called by phone sync, on a thread of its own, when a phone has got the notes.
+fn phone_synced(synced: sync::Synced) {
+    glib::MainContext::default().invoke(move || {
+        let Some(ui) = UI.with(|u| u.borrow().clone()) else { return };
+        let when = glib::DateTime::now_local().and_then(|t| t.format("%A %-d %B, %H:%M")).unwrap_or_default();
+        *ui.phone_last.borrow_mut() = match synced.read {
+            0 => format!("{when} (nothing had changed)"),
+            1 => format!("{when} (1 page was new or changed)"),
+            n => format!("{when} ({n} pages were new or changed)"),
+        };
+        ui.set_status("Your phone has your newest notes");
+        ui.refresh_phone_sync();
+    });
 }
 
 /// `1 file`, `2 files`.
@@ -2163,6 +2203,204 @@ impl Ui {
             win.connect_close_request(move |_| {
                 ui.backups_refresh.borrow_mut().take();
                 // Back to the text, so typing goes on there and not in the toolbar.
+                ui.text_view.grab_focus();
+                glib::Propagation::Proceed
+            });
+        }
+
+        // Escape closes the window.
+        let keys = gtk::EventControllerKey::new();
+        {
+            let win = win.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk::gdk::Key::Escape {
+                    win.close();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+        }
+        win.add_controller(keys);
+        win.set_child(Some(&grid));
+        win.present();
+        close.grab_focus();
+    }
+
+    /// The file that holds the connection code for the phone.
+    fn phone_code_path(&self) -> PathBuf {
+        sync::code_path(&self.settings_path)
+    }
+
+    /// Starts or stops answering the phone, as the setting says.
+    fn run_phone_sync(&self) {
+        self.phone_server.borrow_mut().take(); // stops it, and frees the port for the new one
+        self.phone_trouble.borrow_mut().clear();
+        if self.settings.borrow().phone_sync {
+            let started = sync::load_code(&self.phone_code_path())
+                .and_then(|code| sync::Server::start(&self.notes_folder(), &code, sync::PORT, phone_synced));
+            match started {
+                Ok(server) => *self.phone_server.borrow_mut() = Some(server),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    *self.phone_trouble.borrow_mut() = format!(
+                        "Phone sync could not start: another program, or a second My TXT, is using port {}.",
+                        sync::PORT
+                    );
+                }
+                Err(e) => *self.phone_trouble.borrow_mut() = format!("Phone sync could not start: {e}"),
+            }
+        }
+        self.refresh_phone_sync();
+    }
+
+    fn refresh_phone_sync(&self) {
+        let refresh = self.phone_refresh.borrow().clone();
+        if let Some(refresh) = refresh {
+            refresh();
+        }
+    }
+
+    /// "Phone sync…": the switch, and the code to type on the phone.
+    fn show_phone_sync(self: &Rc<Self>) {
+        let win = gtk::Window::builder()
+            .title("Phone sync")
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(520)
+            .build();
+        let grid = gtk::Grid::builder()
+            .row_spacing(12)
+            .column_spacing(18)
+            .margin_top(18)
+            .margin_bottom(18)
+            .margin_start(18)
+            .margin_end(18)
+            .build();
+        let label = |text: &str| gtk::Label::builder().label(text).xalign(0.0).yalign(0.0).build();
+        let wrapped = |text: &str| {
+            gtk::Label::builder().label(text).xalign(0.0).wrap(true).max_width_chars(46).hexpand(true).build()
+        };
+
+        let on = gtk::Switch::builder()
+            .active(self.settings.borrow().phone_sync)
+            .halign(gtk::Align::Start)
+            .tooltip_text("Give your notes to the My TXT app on your phone when it asks")
+            .build();
+        {
+            let ui = self.clone();
+            on.connect_active_notify(move |sw| {
+                let on = sw.is_active();
+                ui.change_settings(|s| s.phone_sync = on);
+                ui.run_phone_sync();
+            });
+        }
+        grid.attach(&label("Sync with my phone"), 0, 0, 1, 1);
+        // Keeps the switch in its place when the rows under it come and go.
+        grid.child_at(0, 0).expect("just added").set_size_request(170, -1);
+        grid.attach(&on, 1, 0, 1, 1);
+
+        let code = gtk::Label::builder().xalign(0.0).selectable(true).build();
+        code.add_css_class("title-1");
+        code.add_css_class("monospace");
+        let new_code = gtk::Button::builder()
+            .label("New code…")
+            .halign(gtk::Align::Start)
+            .tooltip_text("If your phone is lost, or someone else has seen the code")
+            .build();
+        {
+            let ui = self.clone();
+            new_code.connect_clicked(move |_| {
+                let after = ui.clone();
+                ui.ask(
+                    "New connection code",
+                    "A phone that has the old code can't get your notes any more. \
+                     Type the new code on your own phone to connect it again.",
+                    None,
+                    "Make a new code",
+                    false,
+                    move |_| {
+                        if let Err(e) = sync::change_code(&after.phone_code_path()) {
+                            after.tell("Phone sync", &format!("Could not save a new code: {e}"));
+                        }
+                        after.run_phone_sync();
+                    },
+                );
+            });
+        }
+        let code_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        code_box.append(&code);
+        code_box.append(&new_code);
+        let code_label = label("Connection code");
+        grid.attach(&code_label, 0, 1, 1, 1);
+        grid.attach(&code_box, 1, 1, 1, 1);
+
+        let address = gtk::Label::builder().xalign(0.0).selectable(true).build();
+        let address_label = label("This computer's address");
+        grid.attach(&address_label, 0, 2, 1, 1);
+        grid.attach(&address, 1, 2, 1, 1);
+
+        let last = wrapped("");
+        let last_label = label("Last sync");
+        grid.attach(&last_label, 0, 3, 1, 1);
+        grid.attach(&last, 1, 3, 1, 1);
+
+        let note = wrapped("");
+        note.add_css_class("dim-label");
+        grid.attach(&note, 0, 4, 2, 1);
+
+        let close = gtk::Button::builder().label("Close").halign(gtk::Align::End).build();
+        {
+            let win = win.clone();
+            close.connect_clicked(move |_| win.close());
+        }
+        grid.attach(&close, 0, 5, 2, 1);
+
+        let refresh: Rc<dyn Fn()> = {
+            let ui = Rc::downgrade(self);
+            Rc::new(move || {
+                let Some(ui) = ui.upgrade() else { return };
+                let running = ui.phone_server.borrow().is_some();
+                for w in [
+                    code_label.upcast_ref::<gtk::Widget>(),
+                    code_box.upcast_ref(),
+                    address_label.upcast_ref(),
+                    address.upcast_ref(),
+                    last_label.upcast_ref(),
+                    last.upcast_ref(),
+                ] {
+                    w.set_visible(running);
+                }
+                let trouble = ui.phone_trouble.borrow().clone();
+                if !trouble.is_empty() {
+                    note.set_text(&trouble);
+                } else if running {
+                    code.set_text(&sync::load_code(&ui.phone_code_path()).unwrap_or_default());
+                    address.set_text(&match sync::own_address() {
+                        Some(ip) => ip.to_string(),
+                        None => "Not connected to a network".to_string(),
+                    });
+                    let when = ui.phone_last.borrow().clone();
+                    last.set_text(if when.is_empty() { "Not since My TXT was started" } else { &when });
+                    note.set_text(
+                        "On your phone, open My TXT, tap Connect to my computer and type the code. You do that once. \
+                         After that, the phone gets your newest notes each time you open My TXT on it, while it is on \
+                         the same network (Wi-Fi) and My TXT is open on this computer.\n\n\
+                         The notes go straight from this computer to the phone, encrypted. The phone only reads them.",
+                    );
+                } else {
+                    note.set_text(
+                        "Switch this on to see your notes on your Android phone without copying them by hand. \
+                         It needs the My TXT app, version 0.2.0 or newer, on the phone.",
+                    );
+                }
+            })
+        };
+        refresh();
+        *self.phone_refresh.borrow_mut() = Some(refresh);
+        {
+            let ui = self.clone();
+            win.connect_close_request(move |_| {
+                ui.phone_refresh.borrow_mut().take();
                 ui.text_view.grab_focus();
                 glib::Propagation::Proceed
             });
@@ -4201,12 +4439,25 @@ impl Ui {
         grid.attach(&label("Backups"), 0, 9, 1, 1);
         grid.attach(&backups, 1, 9, 1, 1);
 
+        // So does phone sync.
+        let phone = gtk::Button::builder().label("Phone sync…").halign(gtk::Align::Start).build();
+        {
+            let ui = self.clone();
+            let win = win.clone();
+            phone.connect_clicked(move |_| {
+                win.close();
+                ui.show_phone_sync();
+            });
+        }
+        grid.attach(&label("Phone sync"), 0, 10, 1, 1);
+        grid.attach(&phone, 1, 10, 1, 1);
+
         let hint = gtk::Label::builder()
             .label("F11 switches full screen on and off.\nCtrl+Plus and Ctrl+Minus change the text size.")
             .xalign(0.0)
             .build();
         hint.add_css_class("dim-label");
-        grid.attach(&hint, 0, 10, 2, 1);
+        grid.attach(&hint, 0, 11, 2, 1);
 
         // Updates.
         let update_status = gtk::Label::builder()
@@ -4308,9 +4559,9 @@ impl Ui {
         let update_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         update_buttons.append(&check_button);
         update_buttons.append(&install_button);
-        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 11, 2, 1);
-        grid.attach(&label("Updates"), 0, 12, 1, 1);
-        grid.attach(&update_buttons, 1, 12, 1, 1);
+        grid.attach(&gtk::Separator::new(gtk::Orientation::Horizontal), 0, 12, 2, 1);
+        grid.attach(&label("Updates"), 0, 13, 1, 1);
+        grid.attach(&update_buttons, 1, 13, 1, 1);
         // Test versions: for trying out changes from Develop before they reach master.
         let tests = gtk::Switch::builder()
             .active(current.test_updates)
@@ -4326,9 +4577,9 @@ impl Ui {
                 install.set_visible(false); // the earlier answer may no longer apply
             });
         }
-        grid.attach(&label("Get test versions"), 0, 13, 1, 1);
-        grid.attach(&tests, 1, 13, 1, 1);
-        grid.attach(&update_status, 0, 14, 2, 1);
+        grid.attach(&label("Get test versions"), 0, 14, 1, 1);
+        grid.attach(&tests, 1, 14, 1, 1);
+        grid.attach(&update_status, 0, 15, 2, 1);
 
         // Back to the system fonts.
         let reset = gtk::Button::with_label("Use system fonts");
@@ -4354,7 +4605,7 @@ impl Ui {
         buttons.set_halign(gtk::Align::End);
         buttons.append(&reset);
         buttons.append(&close);
-        grid.attach(&buttons, 0, 15, 2, 1);
+        grid.attach(&buttons, 0, 16, 2, 1);
 
         // Escape closes the Settings window.
         let keys = gtk::EventControllerKey::new();

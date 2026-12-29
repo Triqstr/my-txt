@@ -49,6 +49,8 @@ pub struct Settings {
     pub keep_newest_backups: u32,
     /// For how many months to keep one backup of each month as well.
     pub keep_monthly_backups: u32,
+    /// Give the notes to the My TXT app on your phone when it asks (see sync.rs).
+    pub phone_sync: bool,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             delete_old_backups: true,
             keep_newest_backups: 14,
             keep_monthly_backups: 12,
+            phone_sync: false,
         }
     }
 }
@@ -120,6 +123,7 @@ impl Settings {
                 "show_marks" => s.show_marks = parse_bool(value).unwrap_or(s.show_marks),
                 "auto_backup" => s.auto_backup = parse_bool(value).unwrap_or(s.auto_backup),
                 "backup_copy_folder" => s.backup_copy_folder = value.to_string(),
+                "phone_sync" => s.phone_sync = parse_bool(value).unwrap_or(s.phone_sync),
                 "delete_old_backups" => s.delete_old_backups = parse_bool(value).unwrap_or(s.delete_old_backups),
                 // A number that can't be read keeps the usual one, so a slip never deletes backups.
                 "keep_newest_backups" => {
@@ -151,7 +155,8 @@ impl Settings {
              backup_copy_folder = {}\n\
              delete_old_backups = {}\n\
              keep_newest_backups = {}\n\
-             keep_monthly_backups = {}\n",
+             keep_monthly_backups = {}\n\
+             phone_sync = {}\n",
             one_line(&self.editor_font),
             one_line(&self.interface_font),
             self.dark_mode,
@@ -166,7 +171,8 @@ impl Settings {
             one_line(&self.backup_copy_folder),
             self.delete_old_backups,
             self.keep_newest_backups,
-            self.keep_monthly_backups
+            self.keep_monthly_backups,
+            self.phone_sync
         )
     }
 
@@ -235,6 +241,7 @@ mod tests {
         assert!(s.spell_check, "spell check is on unless turned off");
         assert_eq!(s.spell_language, "");
         assert!(!s.show_marks, "marks are out of sight unless asked for");
+        assert!(!s.phone_sync, "nothing is shared on the network unless turned on");
         assert!(!s.copy_on_highlight, "automatic copying is off unless turned on");
     }
 
@@ -291,6 +298,7 @@ mod tests {
             delete_old_backups: false,
             keep_newest_backups: 5,
             keep_monthly_backups: 0,
+            phone_sync: true,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);

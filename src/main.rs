@@ -11,6 +11,7 @@ mod import;
 mod settings;
 mod spell;
 mod storage;
+mod sync;
 mod textfile;
 mod updater;
 

@@ -71,8 +71,8 @@ test("the help describes everything in the menu, here and in HELP.md", () => {
   const phoneHelp = html.slice(html.indexOf('<section id="help"'), html.indexOf('<div id="shade"'));
   const helpFile = fs.readFileSync(path.join(__dirname, "../../HELP.md"), "utf8");
   const menu = html.slice(html.indexOf('<div id="menu"'), html.indexOf('<div id="toast"'));
-  const names = [...menu.matchAll(/<button data-[^>]*>(?:<span.*?<\/span> )?([^<]+)</g)].map((m) => m[1]).filter((n) => n !== "Help");
-  assert.equal(names.length, 6);
+  const names = [...menu.matchAll(/<button[^>]*>(?:<span.*?<\/span> )?([^<]+)</g)].map((m) => m[1]).filter((n) => n !== "Help");
+  assert.equal(names.length, 7);
   const phonePart = helpFile.slice(helpFile.indexOf("## Read your notes on an Android phone"));
   for (const name of [...names, "ko-fi.com/futureflow"]) {
     assert.ok(phoneHelp.includes(name), `the phone's help does not mention ${name}`);

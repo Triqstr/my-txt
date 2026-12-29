@@ -56,17 +56,23 @@ button:active, .row:active { background: var(--press); }
 .foot button { flex: 1; min-height: 52px; }
 .heart { color: var(--heart); }
 
-#words { width: 100%; height: 48px; font: inherit; color: inherit; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; margin-bottom: 8px; }
+#words, #code, #address { width: 100%; height: 48px; font: inherit; color: inherit; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; margin-bottom: 8px; }
 #welcome { display: flex; flex-direction: column; align-items: center; text-align: center; }
 #welcome img { margin-top: 32px; }
 #welcome .foot { align-self: stretch; margin: auto -16px -32px; }
 .main { background: #1f62c4; color: #fff; border-radius: 8px; padding: 12px 20px; font-weight: 600; }
 .main:active { background: #174c99; }
 .main .heart { color: #ffc2c2; }
+.main:disabled { opacity: .5; }
+.second { border: 1px solid var(--line); border-radius: 8px; padding: 11px 20px; color: var(--link); font-weight: 600; }
+#code { font-family: monospace; font-size: 19px; text-align: center; }
+#connect-problem { color: var(--heart); }
+details { margin-top: 24px; }
+summary { color: var(--link); padding: 8px 0; }
 .quiet { color: var(--quiet); font-size: 14px; }
 .prose h2 { font-size: 18px; margin: 24px 0 4px; }
 .prose p { margin: 8px 0; }
-.prose ul { padding-left: 20px; margin: 8px 0; }
+.prose ul, .prose ol { padding-left: 20px; margin: 8px 0; }
 .prose li { margin: 8px 0; }
 
 #shade { position: fixed; inset: 0; }

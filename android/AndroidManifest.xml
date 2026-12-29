@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No permissions are asked for. Without INTERNET the app can't send notes anywhere. -->
+<!-- INTERNET is what Android calls any use of a network. SyncClient.java is the only code that
+     uses it, and it only connects to addresses in a home network, never on the internet. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.triqstr.mytxt"
-    android:versionCode="3"
-    android:versionName="0.1.2">
+    android:versionCode="4"
+    android:versionName="0.2.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 

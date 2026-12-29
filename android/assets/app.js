@@ -4,7 +4,7 @@
 const app = (() => {
   const $ = (id) => document.getElementById(id);
   const SIZES = [13, 15, 17, 19, 22, 26, 30, 36];
-  const SCREENS = { pages: "All pages", search: "Search", bookmarks: "Bookmarks", help: "Help", welcome: "My TXT" };
+  const SCREENS = { pages: "All pages", search: "Search", bookmarks: "Bookmarks", help: "Help", connect: "Connect", welcome: "My TXT" };
 
   let book = null;
   let here = null;         // the page being read
@@ -33,7 +33,7 @@ const app = (() => {
     $("toast").textContent = message;
     $("toast").hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $("toast").hidden = true; }, 4000);
+    toastTimer = setTimeout(() => { $("toast").hidden = true; }, Math.max(4000, message.length * 60));
   }
 
   // ---- The page being read ----
@@ -206,7 +206,34 @@ const app = (() => {
   }
 
   function openMenu(open) {
+    if (open) {
+      const computer = JSON.parse(Phone.computer() || "null");
+      $("reload").textContent = computer ? "Sync now" : "Read notes again";
+      $("synced").hidden = !computer;
+      if (computer) $("synced").textContent = "Last sync: " + when(computer.synced);
+    }
     $("menu").hidden = $("shade").hidden = !open;
+  }
+
+  /** A time for people: today 14:05, or Mon 28 Dec 14:05. */
+  function when(time) {
+    const t = new Date(time);
+    const clock = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (t.toDateString() === new Date().toDateString()) return "today " + clock;
+    return t.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " " + clock;
+  }
+
+  /** Puts the code in groups of four while it is typed, as the computer shows it. */
+  function groupCode() {
+    const box = $("code");
+    if (box.selectionStart !== box.value.length) return; // changing something in the middle
+    box.value = (box.value.toUpperCase().replace(/[^A-Z0-9]/g, "").match(/.{1,4}/g) ?? []).join("-");
+  }
+
+  function connect() {
+    $("connect-problem").hidden = true;
+    $("connect-go").disabled = true;
+    Phone.connect($("code").value, $("address").value);
   }
 
   function drawPages(findHere) {
@@ -296,7 +323,7 @@ const app = (() => {
     }
     const scroll = pageScroll();
     drawPage(null);
-    if (first || screen === "welcome") {
+    if (first || screen === "welcome" || screen === "connect") {
       show(null);
     } else if (screen === null) {
       $("page").scrollTop = scroll;
@@ -319,6 +346,15 @@ const app = (() => {
   }
 
   function loaded(changed, asked, problem) {
+    if (asked) $("connect-go").disabled = false;
+    if (asked && screen === "connect") {
+      $("connect-problem").textContent = problem;
+      $("connect-problem").hidden = !problem;
+      $("toast").hidden = true;
+      if (problem) return;
+      $("code").value = "";
+      if (!changed) show(null);
+    }
     if (problem) {
       // With notes on screen, a folder that can't be reached just now is no reason to interrupt.
       if (asked || book === null) say(problem);
@@ -349,6 +385,11 @@ const app = (() => {
     });
   }
   $("welcome-choose").addEventListener("click", actions.choose);
+  $("code").addEventListener("input", groupCode);
+  $("connect-go").addEventListener("click", connect);
+  for (const id of ["code", "address"]) {
+    $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") connect(); });
+  }
   $("to-pages").addEventListener("click", () => show(screen === "pages" ? null : "pages"));
   $("to-search").addEventListener("click", () => show("search"));
   $("to-menu").addEventListener("click", () => openMenu(true));

@@ -1,6 +1,6 @@
 [package]
 name = "my-txt"
-version = "0.5.19"
+version = "0.5.20"
 edition = "2021"
 description = "My TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"
@@ -19,6 +19,11 @@ spellbook = "0.4"
 # Reading Word documents (.docx): a .docx is a .zip holding XML files.
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 roxmltree = "0.21"
+# Phone sync: encrypting what goes to the phone.
+aes-gcm = "0.11"
+hmac = "0.13"
+sha2 = "0.11"
+getrandom = "0.4"
 
 [dev-dependencies]
 tempfile = "3"
@@ -35,6 +40,7 @@ My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
 can have sub-pages, linked with [[Page name]]. It has bookmarks you can \
 link to from any page, titles and text sizes, search, autosave, \
 automatic backups, \
+sync to an Android phone, \
 import of Word documents, \
 font and size choices, dark mode, and an update checker."""
 # $auto adds the libraries the program uses (GTK 4).

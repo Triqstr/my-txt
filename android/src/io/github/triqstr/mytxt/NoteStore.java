@@ -14,7 +14,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Reads a My TXT notes folder into one JSON text, the way the Linux app lists its pages:
+ * Reads the notes, from a folder on the phone or from the computer, into one JSON text, the way the Linux app lists its pages:
  * every .txt file is a page, and the folder with the same name holds its sub-pages.
  * It only reads. Nothing here can change a note.
  */
@@ -44,6 +44,13 @@ final class NoteStore {
         List<Entry> list(String folderKey) throws IOException;
 
         byte[] read(String fileKey) throws IOException;
+    }
+
+    /** Nothing more can be read, so what was read so far must not take the place of the notes. */
+    static class Gone extends IOException {
+        Gone(String message) {
+            super(message);
+        }
     }
 
     /** The folder holds no .txt files. */
@@ -127,7 +134,7 @@ final class NoteStore {
         }
     }
 
-    private JSONObject page(String id, Entry e) throws JSONException {
+    private JSONObject page(String id, Entry e) throws IOException, JSONException {
         JSONObject old = known.get(id);
         if (old != null && e.modified > 0 && old.has("text")
                 && old.optLong("modified", -1) == e.modified && old.optLong("size", -1) == e.size) {
@@ -139,6 +146,8 @@ final class NoteStore {
                 throw new IOException("This file is too big to show on the phone.");
             }
             page.put("text", decode(source.read(e.key))).put("modified", e.modified).put("size", e.size);
+        } catch (Gone ex) {
+            throw ex;
         } catch (IOException ex) {
             // One bad file must not hide all the other pages.
             page.put("problem", ex.getMessage() == null ? "This page could not be read." : ex.getMessage());

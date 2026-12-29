@@ -23,10 +23,29 @@
 <section id="welcome" class="screen" hidden>
   <img src="icon.png" alt="" width="96" height="96">
   <h2>Read your My TXT notes</h2>
-  <p>Copy the <b>MyTXT</b> folder from your computer to this phone, for example into Documents. Then choose it here.</p>
-  <button id="welcome-choose" class="main">Choose the MyTXT folder</button>
-  <p class="quiet">This app only reads your notes. It can't change them, and it has no access to the internet.</p>
+  <p>Get them from My TXT on your computer, over your own Wi-Fi.</p>
+  <button data-go="connect" class="main">Connect to my computer</button>
+  <p class="quiet">Or copy the <b>MyTXT</b> folder to this phone yourself, and choose it here.</p>
+  <button id="welcome-choose" class="second">Choose the MyTXT folder</button>
+  <p class="quiet">This app only reads your notes. It can't change them, and it never sends them anywhere.</p>
   <div class="foot"><button data-go="help">Help</button><button data-do="donate"><span class="heart">♥</span> Donate</button></div>
+</section>
+
+<section id="connect" class="screen prose" hidden>
+  <ol>
+    <li>On your computer, open My TXT and choose <b>Page</b>, then <b>Phone sync</b>.</li>
+    <li>Switch on <b>Sync with my phone</b>.</li>
+    <li>Type the connection code it shows here:</li>
+  </ol>
+  <input id="code" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" aria-label="Connection code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false">
+  <p id="connect-problem" role="alert" hidden></p>
+  <button id="connect-go" class="main">Connect</button>
+  <p class="quiet">This phone has to be on the same Wi-Fi as the computer.</p>
+  <details>
+    <summary>The computer is not found?</summary>
+    <p>Type the address that the Phone sync window on the computer shows, such as 192.168.1.20.</p>
+    <input id="address" type="text" inputmode="decimal" placeholder="Address" aria-label="Address of the computer" autocomplete="off" autocorrect="off" spellcheck="false">
+  </details>
 </section>
 
 <section id="pages" class="screen" hidden>
@@ -46,9 +65,13 @@
 <section id="help" class="screen prose" hidden>
   <p>This app shows the notes you write with My TXT on your computer. It only reads them: nothing on this phone can change a note.</p>
   <h2>Get your notes onto the phone</h2>
-  <p>Copy the whole <b>MyTXT</b> folder from your computer's home folder to the phone, for example into Documents. Then choose <b>⋮ → Choose notes folder</b> and pick that MyTXT folder.</p>
-  <p>To bring over newer notes, copy the folder again to the same place. My TXT looks for changes each time you open it. <b>⋮ → Read notes again</b> reads every page afresh.</p>
-  <p>My TXT keeps its own copy of what it last read, so your notes still show if the folder is missing.</p>
+  <p>In My TXT on your computer (0.5.20 or newer), choose <b>Page → Phone sync</b> and switch on <b>Sync with my phone</b>. Then choose <b>⋮ → Connect to my computer</b> here and type the code it shows. You do that once.</p>
+  <p>From then on, My TXT gets your newest notes each time you open it, while the phone is on the same Wi-Fi and My TXT is open on the computer. Pages you renamed or deleted there are renamed or deleted here too. <b>⋮ → Sync now</b> does it straight away and says how it went.</p>
+  <p>Away from home, or with the computer off, you see your notes as they were at the last sync. The bottom of the <b>⋮</b> menu says when that was.</p>
+  <p>The notes go straight from your computer to this phone, encrypted. They don't pass through the internet.</p>
+  <h2>Without Wi-Fi</h2>
+  <p>You can also copy the whole <b>MyTXT</b> folder from your computer to the phone, for example into Documents. Then choose <b>⋮ → Choose notes folder</b> and pick it. For newer notes, delete the old folder on the phone and copy it again; <b>⋮ → Read notes again</b> reads every page afresh.</p>
+  <p>The notes come from the computer or from a folder: the one you chose last.</p>
   <h2>Move around</h2>
   <ul>
     <li><b>☰</b> lists all your pages. Tap an arrow to show or fold a page's sub-pages, and tap a name to open it.</li>
@@ -72,7 +95,7 @@
   <p>My TXT is free. If it is useful to you, you can buy me a coffee:</p>
   <p><button data-do="donate" class="main"><span class="heart">♥</span> Donate</button></p>
   <p class="quiet">https://ko-fi.com/futureflow</p>
-  <p class="quiet">My TXT for Android 0.1.2</p>
+  <p class="quiet">My TXT for Android 0.2.0</p>
 </section>
 
 <div id="shade" hidden></div>
@@ -80,11 +103,13 @@
   <button data-go="bookmarks">Bookmarks</button>
   <button data-do="bigger">Bigger text</button>
   <button data-do="smaller">Smaller text</button>
-  <button data-do="reload">Read notes again</button>
+  <button id="reload" data-do="reload">Read notes again</button>
+  <button data-go="connect">Connect to my computer</button>
   <button data-do="choose">Choose notes folder</button>
   <button data-go="help">Help</button>
   <button data-do="donate"><span class="heart">♥</span> Donate</button>
-  <div class="version">Version 0.1.2</div>
+  <div id="synced" class="version" hidden></div>
+  <div class="version">Version 0.2.0</div>
 </div>
 <div id="toast" role="status" hidden></div>
 

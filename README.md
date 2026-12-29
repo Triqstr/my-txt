@@ -121,8 +121,14 @@ Pictures, comments and formatting are left out.
 
 `android/` holds a separate app, the My TXT viewer. It shows your notes on an Android
 phone (Android 7 or newer), with working `[[links]]` and `{#bookmarks}`, search and dark mode.
-It only reads, and it asks for no permissions, not even internet. Copy your
-`MyTXT` folder to the phone, then choose it in the app.
+It only reads.
+
+**Phone sync** brings the notes there over your own Wi-Fi: choose Page > Phone sync on the
+computer, switch it on, and type the connection code on the phone once. After that the
+phone gets what changed each time you open the app, while My TXT is open on the computer.
+It is off by default, encrypted, and goes straight from the computer to the phone without
+the internet. `src/sync.rs` describes how it works. You can also copy the `MyTXT`
+folder to the phone yourself and choose it in the app.
 
 To build it on Debian or Ubuntu, without Android Studio:
 
