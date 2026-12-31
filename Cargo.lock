@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "my-txt"
-version = "0.5.22"
+version = "0.5.23"
 dependencies = [
  "aes-gcm",
  "getrandom",

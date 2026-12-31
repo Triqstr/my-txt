@@ -138,7 +138,7 @@ fn part(zip: &mut Zip, name: &str) -> io::Result<Option<String>> {
     if out.len() as u64 > MAX_XML {
         return Err(bad("the document is too big"));
     }
-    let text = String::from_utf8(out).map_err(|_| bad("the document is not in a form My TXT can read"))?;
+    let text = String::from_utf8(out).map_err(|_| bad("the document is not in a form Ward's TXT can read"))?;
     Ok(Some(text.trim_start_matches('\u{feff}').to_string()))
 }
 
@@ -528,7 +528,7 @@ struct Style {
     based_on: Option<String>,
 }
 
-/// The heading a built-in style stands for. My TXT has three kinds, so deeper ones become the third.
+/// The heading a built-in style stands for. Ward's TXT has three kinds, so deeper ones become the third.
 /// These names are the same in every language Word is used in.
 fn heading_named(style: &str) -> Option<u8> {
     match style.to_lowercase().as_str() {

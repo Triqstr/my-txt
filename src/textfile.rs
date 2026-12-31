@@ -119,7 +119,7 @@ pub enum SaveOutcome {
 
 /// Saves a file, unless another program has changed it.
 ///
-/// `known` is what the file held when My TXT last read or saved it (`None` if there
+/// `known` is what the file held when Ward's TXT last read or saved it (`None` if there
 /// was no file). If the file now holds something else, it is left alone.
 /// A file that has been deleted meanwhile is simply made again.
 pub fn save_checked(path: &Path, text: &str, encoding: Encoding, known: Option<&[u8]>) -> io::Result<SaveOutcome> {
@@ -300,7 +300,7 @@ mod tests {
         fs::write(&path, "one").unwrap();
         let known = fs::read(&path).unwrap();
         fs::write(&path, "one, from the other program").unwrap();
-        let out = save_checked(&path, "one, from My TXT", Encoding::Utf8, Some(&known)).unwrap();
+        let out = save_checked(&path, "one, from Ward's TXT", Encoding::Utf8, Some(&known)).unwrap();
         assert_eq!(out, SaveOutcome::ChangedOnDisk);
         assert_eq!(fs::read_to_string(&path).unwrap(), "one, from the other program");
     }

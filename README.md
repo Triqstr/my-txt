@@ -1,14 +1,17 @@
-# My TXT
+# Ward's TXT
 
 > **Alpha:** The main features work, but so far only the author has used it, so expect bugs and changes.
-> My TXT backs up your notes every day they change. Keep an extra copy on another drive too (Page → Backups…).
+> Ward's TXT backs up your notes every day they change. Keep an extra copy on another drive too (Page → Backups…).
 
 A plain-text notes editor for Sparky Linux. Every page is a `.txt` file in
 your notes folder (`~/MyTXT`), so your notes stay readable in any editor.
 
-## Support My TXT
+Ward's TXT was called My TXT before version 0.5.23. The notes folder is still `~/MyTXT`
+and the command and package are still `my-txt`, so nothing you already have needs to move.
 
-My TXT is free. If you find it useful, you can buy me a coffee at
+## Support Ward's TXT
+
+Ward's TXT is free. If you find it useful, you can buy me a coffee at
 **https://ko-fi.com/futureflow** (there is also a heart **Donate** button in the toolbar).
 
 ## Help
@@ -64,7 +67,7 @@ Use the **Page** button, or right-click a page in the list:
 
 ## Backups
 
-My TXT backs up all your notes by itself, once on every day they have changed, to
+Ward's TXT backs up all your notes by itself, once on every day they have changed, to
 `~/MyTXT-backups`. Each backup is a normal .zip file named by date and time, with your
 pages in it as `.txt` files. **Page → Backups…** shows them, and there you can:
 
@@ -83,7 +86,7 @@ suggestion or to **Add to dictionary**. Your added words are kept in
 `~/.config/my-txt/words.txt` (one word per line, which you can edit).
 
 Settings has a **Spell check** switch and a **Spelling language** list.
-My TXT uses the same Hunspell dictionaries as LibreOffice and Firefox.
+Ward's TXT uses the same Hunspell dictionaries as LibreOffice and Firefox.
 English (US) is installed with the .deb when possible; for other languages
 install their package, for example:
 
@@ -95,7 +98,7 @@ Words inside `[[links]]`, `{#bookmarks}` and `{size 24}` marks, web addresses, a
 
 The **Open** button (Ctrl+O) opens any text file on your computer, not just
 pages in `~/MyTXT`. You can also right-click a .txt file in your file manager
-and choose **Open With → My TXT**, or run `my-txt path/to/file.txt`.
+and choose **Open With → Ward's TXT**, or run `my-txt path/to/file.txt`.
 The file is edited and saved where it is. A file inside your notes folder
 opens as that page.
 
@@ -119,13 +122,13 @@ Pictures, comments and formatting are left out.
 
 ## Read your notes on an Android phone
 
-`android/` holds a separate app, the My TXT viewer. It shows your notes on an Android
+`android/` holds a separate app, the Ward's TXT viewer. It shows your notes on an Android
 phone (Android 7 or newer), with working `[[links]]` and `{#bookmarks}`, search and dark mode.
 It only reads.
 
 **Phone sync** brings the notes there over your own Wi-Fi: choose Page > Phone sync on the
 computer, switch it on, and type the connection code on the phone once. After that the
-phone gets what changed each time you open the app, while My TXT is open on the computer.
+phone gets what changed each time you open the app, while Ward's TXT is open on the computer.
 It is off by default, encrypted, and goes straight from the computer to the phone without
 the internet. `src/sync.rs` describes how it works. You can also copy the `MyTXT`
 folder to the phone yourself and choose it in the app.
@@ -145,9 +148,9 @@ on the phone. `android/build.sh` says how to give it that key. Never commit the 
 
 ## If another program changes the same page
 
-My TXT checks the file before every save. If another program changed it:
+Ward's TXT checks the file before every save. If another program changed it:
 
-- With nothing unsaved in My TXT, it shows the new text when you come back to its window.
+- With nothing unsaved in Ward's TXT, it shows the new text when you come back to its window.
 - With unsaved typing, it asks whether to **Keep my text** or **Use the other text**.
   The one you don't keep is put in `~/MyTXT/.trash`, so neither is lost.
 
@@ -178,7 +181,7 @@ an icon and menu entry, Check for updates, opening any .txt file,
 importing .txt files and Word documents as pages, automatic backups,
 Ctrl/Alt click selecting, and copying text by highlighting it.
 
-My TXT is **alpha**. I have used it every day for my own notes since I made it
+Ward's TXT is **alpha**. I have used it every day for my own notes since I made it
 in December 2026, but nobody else has tried it yet. A version number starting
 with 0 means the app is not finished: features and settings may still change
 from one version to the next.
@@ -190,7 +193,7 @@ from one version to the next.
 
 ### Back up your notes
 
-My TXT makes backups in `~/MyTXT-backups` (see Backups above). That folder is on the same
+Ward's TXT makes backups in `~/MyTXT-backups` (see Backups above). That folder is on the same
 drive as your notes, so also choose a folder on another drive for the extra copy.
 Files you opened from other folders are not in the backups, so back those up separately.
 
@@ -207,7 +210,7 @@ Bug reports and code reviews are welcome.
 
 ## Install
 
-My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
+Ward's TXT runs on Sparky Linux and other Debian-based systems with GTK 4
 (Sparky 8 / Debian 13 "trixie" or newer is recommended).
 
 ### Option 1: from a GitHub release (easiest)
@@ -218,7 +221,7 @@ My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
 
        sudo apt install ~/Downloads/my-txt_*_amd64.deb
 
-   `apt` also installs anything My TXT needs (GTK 4, curl, pkexec, an English dictionary).
+   `apt` also installs anything Ward's TXT needs (GTK 4, curl, pkexec, an English dictionary).
 
 ### Option 2: build it yourself from the source code
 
@@ -248,7 +251,7 @@ My TXT runs on Sparky Linux and other Debian-based systems with GTK 4
 
 ### After installing
 
-- Start My TXT from the applications menu (under Accessories or Utilities),
+- Start Ward's TXT from the applications menu (under Accessories or Utilities),
   or type `my-txt` in a terminal.
 - Your notes are in `~/MyTXT`; your settings are in `~/.config/my-txt/settings.conf`.
 - Updates: Settings → Check for updates.
@@ -307,7 +310,7 @@ end in `_amd64.deb`.
 
 The Settings button (or Ctrl+,) lets you pick the font and size for your
 text, a separate font for the menus and page list, dark mode, and whether
-My TXT starts maximized or full screen. They are saved in `~/.config/my-txt/settings.conf`.
+Ward's TXT starts maximized or full screen. They are saved in `~/.config/my-txt/settings.conf`.
 When `MYTXT_DIR` is set for testing, settings go in that folder instead
 (as `.settings.conf`), so testing never changes your real settings.
 
@@ -350,7 +353,7 @@ To try it without touching your real notes, point it at a scratch folder:
 
 ## License
 
-My TXT is free and open source, under your choice of either:
+Ward's TXT is free and open source, under your choice of either:
 
 - the MIT License ([LICENSE-MIT](LICENSE-MIT)), or
 - the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)).
@@ -358,4 +361,4 @@ My TXT is free and open source, under your choice of either:
 This is the usual licensing for Rust projects.
 
 Unless you say otherwise, any contribution you submit for inclusion in
-My TXT is licensed under the same two licenses, without any extra terms.
+Ward's TXT is licensed under the same two licenses, without any extra terms.

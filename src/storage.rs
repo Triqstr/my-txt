@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 use crate::format;
 use crate::textfile::{self, Encoding, SaveOutcome};
 
-/// The page created the first time My TXT opens an empty notes folder.
+/// The page created the first time Ward's TXT opens an empty notes folder.
 pub const HOME_PAGE: &str = "Home";
 
-const WELCOME: &str = "Welcome to My TXT.\n\n\
+const WELCOME: &str = "Welcome to Ward's TXT.\n\n\
 Every page is a plain .txt file in your notes folder.\n\
 Use the + button to add a page, and Add link to add a sub-page.\n\
 Links look like this: [[Example]]. Click one to open it.\n";

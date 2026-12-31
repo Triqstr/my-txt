@@ -159,11 +159,11 @@ mod tests {
 
     #[test]
     fn parse_styles_titles_headings_and_bullets() {
-        let lines = parse("# My TXT Help\n\n## Pages\n- New page\nPlain line\n  indented line");
+        let lines = parse("# Ward's TXT Help\n\n## Pages\n- New page\nPlain line\n  indented line");
         assert_eq!(
             lines,
             vec![
-                Line::Title("My TXT Help"),
+                Line::Title("Ward's TXT Help"),
                 Line::Blank,
                 Line::Heading("Pages"),
                 Line::Bullet("New page"),
@@ -175,6 +175,6 @@ mod tests {
 
     #[test]
     fn help_starts_with_its_title() {
-        assert_eq!(parse(HELP_TEXT).first(), Some(&Line::Title("My TXT Help")));
+        assert_eq!(parse(HELP_TEXT).first(), Some(&Line::Title("Ward's TXT Help")));
     }
 }

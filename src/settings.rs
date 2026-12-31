@@ -49,7 +49,7 @@ pub struct Settings {
     pub keep_newest_backups: u32,
     /// For how many months to keep one backup of each month as well.
     pub keep_monthly_backups: u32,
-    /// Give the notes to the My TXT app on your phone when it asks (see sync.rs).
+    /// Give the notes to the Ward's TXT app on your phone when it asks (see sync.rs).
     pub phone_sync: bool,
 }
 
@@ -140,7 +140,7 @@ impl Settings {
 
     pub fn to_text(&self) -> String {
         format!(
-            "# My TXT settings\n\
+            "# Ward's TXT settings\n\
              editor_font = {}\n\
              interface_font = {}\n\
              dark_mode = {}\n\

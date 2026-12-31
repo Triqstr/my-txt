@@ -4,7 +4,7 @@
 const app = (() => {
   const $ = (id) => document.getElementById(id);
   const SIZES = [13, 15, 17, 19, 22, 26, 30, 36];
-  const SCREENS = { pages: "All pages", search: "Search", bookmarks: "Bookmarks", help: "Help", connect: "Connect", welcome: "My TXT" };
+  const SCREENS = { pages: "All pages", search: "Search", bookmarks: "Bookmarks", help: "Help", connect: "Connect", welcome: "Ward's TXT" };
 
   let book = null;
   let here = null;         // the page being read

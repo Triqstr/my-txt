@@ -26,7 +26,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(feature = "gui"))]
 fn main() {
-    eprintln!("My TXT was built without its window (the \"gui\" feature).");
+    eprintln!("Ward's TXT was built without its window (the \"gui\" feature).");
     eprintln!("Notes folder: {}", storage::Notebook::default_root().display());
     eprintln!("Settings file: {}", settings::config_path().display());
     eprintln!("Version {}", updater::CURRENT_VERSION);

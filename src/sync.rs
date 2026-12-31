@@ -1,4 +1,4 @@
-//! Phone sync: gives the notes to the My TXT app on your phone, over your own network.
+//! Phone sync: gives the notes to the Ward's TXT app on your phone, over your own network.
 //!
 //! The phone asks and this computer answers. A phone can only ask for the list of pages
 //! and for the text of a page; there is nothing it can ask for that changes a note.
@@ -39,7 +39,7 @@ use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
 use sha2::Sha256;
 
-/// The port My TXT listens on. The phone app has the same number.
+/// The port Ward's TXT listens on. The phone app has the same number.
 pub const PORT: u16 = 27815;
 
 const FIND: &[u8] = b"MYTXT-FIND-1\n";
@@ -149,6 +149,7 @@ fn hash(key: &[u8], parts: &[&[u8]]) -> Key {
 
 fn key_of(code: &str) -> io::Result<Key> {
     let clean = clean_code(code).ok_or_else(|| io::Error::other("the connection code is damaged"))?;
+    // The old name stays here: phones already connected would lose their connection if it changed.
     Ok(hash(clean.as_bytes(), &[b"My TXT phone sync 1"]))
 }
 
@@ -344,7 +345,7 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> io::Result<()> {
                 (shared.told)(Synced { read: question["read"].as_u64().unwrap_or(0) as usize });
                 Ok(Vec::new())
             }
-            _ => Err(io::Error::other("My TXT on the computer is older than the app on the phone. Update it.")),
+            _ => Err(io::Error::other("Ward's TXT on the computer is older than the app on the phone. Update it.")),
         };
         let message = match answer {
             Ok(bytes) => [&[0], bytes.as_slice()].concat(),

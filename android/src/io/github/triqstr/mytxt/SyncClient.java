@@ -37,7 +37,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Reads the notes straight from My TXT on the computer, over your own network.
+ * Reads the notes straight from Ward's TXT on the computer, over your own network.
  * sync.rs in the Linux app is the other side and describes what goes over the network;
  * change both together.
  *
@@ -56,9 +56,9 @@ final class SyncClient implements NoteStore.Source, Closeable {
     private static final int CONNECT_MS = 4000;
     private static final int ANSWER_MS = 15000;
 
-    private static final String NOT_FOUND = "Your computer was not found. Check that My TXT is open on it with "
+    private static final String NOT_FOUND = "Your computer was not found. Check that Ward's TXT is open on it with "
             + "Phone sync switched on, and that this phone is on the same Wi-Fi.";
-    private static final String WRONG_CODE = "The code is not the one your computer shows now. In My TXT on the "
+    private static final String WRONG_CODE = "The code is not the one your computer shows now. In Ward's TXT on the "
             + "computer, look in Page, then Phone sync, and connect again with that code.";
     private static final String CUT_OFF = "The connection with your computer was lost. Your notes on this phone are as they were.";
 
@@ -113,8 +113,9 @@ final class SyncClient implements NoteStore.Source, Closeable {
     static SyncClient connect(String code, String typed, String last) throws IOException {
         String clean = cleanCode(code);
         if (clean == null) {
-            throw new Lost("The code has " + CODE_LENGTH + " letters and digits. Look in My TXT on the computer: Page, then Phone sync.");
+            throw new Lost("The code has " + CODE_LENGTH + " letters and digits. Look in Ward's TXT on the computer: Page, then Phone sync.");
         }
+        // The old name stays here: it has to be the same as in sync.rs on the computer.
         byte[] key = hash(ascii(clean), ascii("My TXT phone sync 1"));
         if (!typed.trim().isEmpty()) {
             return new SyncClient(nearby(typed), key);
@@ -232,7 +233,7 @@ final class SyncClient implements NoteStore.Source, Closeable {
                 throw new Lost(CUT_OFF);
             }
             if (!Arrays.equals(Arrays.copyOf(hello, HELLO.length), HELLO)) {
-                throw new Lost("Something other than My TXT answered at that address.");
+                throw new Lost("Something other than Ward's TXT answered at that address.");
             }
             byte[] theirs = Arrays.copyOfRange(hello, HELLO.length, hello.length);
             sendKey = hash(key, ascii("to computer"), own, theirs);
@@ -266,7 +267,7 @@ final class SyncClient implements NoteStore.Source, Closeable {
                         e.optBoolean("folder"), e.optLong("modified"), e.optLong("size")));
             }
         } catch (JSONException e) {
-            throw new Lost("My TXT on the computer gave an answer this app doesn't understand. Update both.");
+            throw new Lost("Ward's TXT on the computer gave an answer this app doesn't understand. Update both.");
         }
     }
 

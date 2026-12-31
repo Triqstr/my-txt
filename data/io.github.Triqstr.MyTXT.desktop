@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=My TXT
+Name=Ward's TXT
 GenericName=Notes
 Comment=Plain-text notes with linked sub-pages
 Exec=my-txt %F

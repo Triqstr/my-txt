@@ -1,4 +1,4 @@
-//! The My TXT window: page list on the left, the page text on the right.
+//! The Ward's TXT window: page list on the left, the page text on the right.
 
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
@@ -35,7 +35,7 @@ const AUTOSAVE_DELAY: Duration = Duration::from_millis(1500);
 /// How many pages the Back button remembers.
 const HISTORY_LIMIT: usize = 50;
 
-/// How soon after the start My TXT looks if a backup is due, and how often after that.
+/// How soon after the start Ward's TXT looks if a backup is due, and how often after that.
 const FIRST_BACKUP_CHECK: Duration = Duration::from_secs(3);
 const BACKUP_CHECK: Duration = Duration::from_secs(10 * 60);
 
@@ -106,7 +106,7 @@ struct Ui {
     marker_tag: gtk::TextTag,
     /// Takes marks out of sight. They stay in the text.
     hidden_tag: gtk::TextTag,
-    /// True while My TXT itself changes the text (also for Undo), so that is done exactly as asked.
+    /// True while Ward's TXT itself changes the text (also for Undo), so that is done exactly as asked.
     own_edit: Cell<bool>,
     /// The looks of titles, headings and small headings: for the whole line (bold, with
     /// some room above it), and for its words (bigger).
@@ -149,11 +149,11 @@ struct Ui {
     phone_server: RefCell<Option<sync::Server>>,
     /// Why phone sync could not start, or empty.
     phone_trouble: RefCell<String>,
-    /// When a phone last got the notes since My TXT started, in words, or empty.
+    /// When a phone last got the notes since Ward's TXT started, in words, or empty.
     phone_last: RefCell<String>,
     /// Shows the newest facts in the Phone sync window while it is open.
     phone_refresh: RefCell<Option<Rc<dyn Fn()>>>,
-    /// True once dark mode has been set (on or off) by My TXT.
+    /// True once dark mode has been set (on or off) by Ward's TXT.
     dark_applied: std::cell::Cell<bool>,
     search: gtk::SearchEntry,
     find: FindBar,
@@ -172,8 +172,8 @@ thread_local! {
 }
 
 pub fn run() -> ExitCode {
-    // HANDLES_OPEN: `my-txt file.txt`, and "Open With My TXT" in the file manager,
-    // open that file. If My TXT is already running, the file opens in that window.
+    // HANDLES_OPEN: `my-txt file.txt`, and "Open With Ward's TXT" in the file manager,
+    // open that file. If Ward's TXT is already running, the file opens in that window.
     let app = gtk::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
@@ -223,7 +223,7 @@ fn build_window(app: &gtk::Application) {
     let notebook = match Notebook::open(&root) {
         Ok(nb) => nb,
         Err(e) => {
-            eprintln!("My TXT: can't open notes folder {}: {e}", root.display());
+            eprintln!("Ward's TXT: can't open notes folder {}: {e}", root.display());
             app.quit();
             return;
         }
@@ -231,7 +231,7 @@ fn build_window(app: &gtk::Application) {
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("My TXT")
+        .title("Ward's TXT")
         .default_width(1000)
         .default_height(650)
         .build();
@@ -299,7 +299,7 @@ fn build_window(app: &gtk::Application) {
     donate_content.append(&gtk::Label::new(Some("Donate")));
     let donate_button = gtk::Button::builder()
         .child(&donate_content)
-        .tooltip_text(format!("Support My TXT: opens {DONATE_URL} in your web browser"))
+        .tooltip_text(format!("Support Ward's TXT: opens {DONATE_URL} in your web browser"))
         .action_name("win.donate")
         .build();
     donate_button.add_css_class("mytxt-donate");
@@ -553,7 +553,7 @@ fn build_window(app: &gtk::Application) {
     // Write the settings file on first start, so it's there to find and edit.
     if !ui.settings_path.exists() {
         if let Err(e) = ui.settings.borrow().save(&ui.settings_path) {
-            eprintln!("My TXT: could not write {}: {e}", ui.settings_path.display());
+            eprintln!("Ward's TXT: could not write {}: {e}", ui.settings_path.display());
         }
     }
     ui.apply_settings();
@@ -709,7 +709,7 @@ fn build_window(app: &gtk::Application) {
     }
 
     // "Copy highlighted text" (Settings): copy when the mouse button or key that
-    // highlighted the text is let go. Text highlighted by My TXT itself, such as a
+    // highlighted the text is let go. Text highlighted by Ward's TXT itself, such as a
     // search match, is not copied.
     {
         // Watches the raw button events, because dragging makes GTK's click gestures give up.
@@ -1149,7 +1149,7 @@ fn build_window(app: &gtk::Application) {
     }
 
     // Automatic backups: soon after the start, and now and then after that, for when
-    // My TXT stays open overnight or the drive for the extra copy is connected later.
+    // Ward's TXT stays open overnight or the drive for the extra copy is connected later.
     {
         let ui = ui.clone();
         glib::timeout_add_local_once(FIRST_BACKUP_CHECK, move || ui.back_up(false));
@@ -1579,7 +1579,7 @@ impl Ui {
     fn save_tabs(&self) {
         let result = textfile::save_open_list(&self.open_files_path, &self.open_files.borrow());
         if let Err(e) = result {
-            eprintln!("My TXT: could not write {}: {e}", self.open_files_path.display());
+            eprintln!("Ward's TXT: could not write {}: {e}", self.open_files_path.display());
         }
     }
 
@@ -1896,7 +1896,7 @@ impl Ui {
         }
         let files = if trash.files == 1 { "1 file".to_string() } else { format!("{} files", trash.files) };
         let message = format!(
-            "Delete {files} in the My TXT trash for good?\n\n\
+            "Delete {files} in the Ward's TXT trash for good?\n\n\
              These are pages you deleted, and texts you chose not to keep. \
              You can't get them back afterwards. Your other pages are not touched."
         );
@@ -1906,7 +1906,7 @@ impl Ui {
 
     fn empty_trash(self: &Rc<Self>, trash: &storage::Trash, files: &str) {
         // A file in the trash can be open in a tab (with Ctrl+O). Close it first,
-        // so My TXT isn't left editing a file that is gone.
+        // so Ward's TXT isn't left editing a file that is gone.
         let folder = self.state.borrow().notebook.root().join(storage::TRASH_DIR);
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
         let in_trash = |f: &String| std::path::Path::new(f).starts_with(&folder);
@@ -1969,7 +1969,7 @@ impl Ui {
         if asked {
             self.set_status("Backing up your notes…");
         }
-        // Keeps My TXT going until the backup is done, also if the window is closed meanwhile.
+        // Keeps Ward's TXT going until the backup is done, also if the window is closed meanwhile.
         let hold = self.window.application().map(|a| a.hold());
         let ui = self.clone();
         glib::spawn_future_local(async move {
@@ -2380,7 +2380,7 @@ impl Ui {
                 Ok(server) => *self.phone_server.borrow_mut() = Some(server),
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                     *self.phone_trouble.borrow_mut() = format!(
-                        "Phone sync could not start: another program, or a second My TXT, is using port {}.",
+                        "Phone sync could not start: another program, or a second Ward's TXT, is using port {}.",
                         sync::PORT
                     );
                 }
@@ -2421,7 +2421,7 @@ impl Ui {
         let on = gtk::Switch::builder()
             .active(self.settings.borrow().phone_sync)
             .halign(gtk::Align::Start)
-            .tooltip_text("Give your notes to the My TXT app on your phone when it asks")
+            .tooltip_text("Give your notes to the Ward's TXT app on your phone when it asks")
             .build();
         {
             let ui = self.clone();
@@ -2542,18 +2542,18 @@ impl Ui {
                         None => "Not connected to a network".to_string(),
                     });
                     let when = ui.phone_last.borrow().clone();
-                    last.set_text(if when.is_empty() { "Not since My TXT was started" } else { &when });
+                    last.set_text(if when.is_empty() { "Not since Ward's TXT was started" } else { &when });
                     note.set_text(
-                        "On your phone, open My TXT, tap Connect to my computer and type the code. You do that once. \
-                         After that, the phone gets your newest notes each time you open My TXT on it. Tap Sync now in \
+                        "On your phone, open Ward's TXT, tap Connect to my computer and type the code. You do that once. \
+                         After that, the phone gets your newest notes each time you open Ward's TXT on it. Tap Sync now in \
                          its menu to update them while it is open. Both have to be on the same network (Wi-Fi), with \
-                         My TXT open on this computer.\n\n\
+                         Ward's TXT open on this computer.\n\n\
                          The notes go straight from this computer to the phone, encrypted. The phone only reads them.",
                     );
                 } else {
                     note.set_text(
                         "Switch this on to see your notes on your Android phone without copying them by hand. \
-                         It needs the My TXT app, version 0.2.0 or newer, on the phone.",
+                         It needs the Ward's TXT app, version 0.2.0 or newer, on the phone.",
                     );
                 }
             })
@@ -2625,7 +2625,7 @@ impl Ui {
         let message = format!(
             "Put all your notes back as they were on {}?\n\n\
              This replaces every page, also the ones you changed or added since then. \
-             My TXT first makes a backup of your notes as they are now, and moves those pages \
+             Ward's TXT first makes a backup of your notes as they are now, and moves those pages \
              to the trash, so you can still get them back.",
             backup_date(&b)
         );
@@ -2872,7 +2872,7 @@ impl Ui {
         let message = format!(
             "Another program changed \"{name}\" while you were typing in it here.\n\n\
              Keep my text: the page as you see it here.\n\
-             Use the other text: the file as the other program left it. My TXT saves \
+             Use the other text: the file as the other program left it. Ward's TXT saves \
              while you type, so it can include the first part of what you typed.\n\n\
              The text you don't keep is put in the .trash folder inside your notes \
              folder, so you can still get it back. Until you choose, your newest \
@@ -3756,7 +3756,7 @@ impl Ui {
             Some(id) => self.open_page(&id, true),
             None => match path.to_str() {
                 Some(p) => self.open_page(p, true),
-                None => self.set_status("My TXT can't open files whose names aren't valid text"),
+                None => self.set_status("Ward's TXT can't open files whose names aren't valid text"),
             },
         }
         self.window.present();
@@ -4527,7 +4527,7 @@ impl Ui {
         }
     }
 
-    /// Window title: "Recipes › Soups – My TXT", with a * when there are unsaved changes.
+    /// Window title: "Recipes › Soups – Ward's TXT", with a * when there are unsaved changes.
     fn update_title(&self) {
         let st = self.state.borrow();
         let title = match &st.current {
@@ -4538,9 +4538,9 @@ impl Ui {
                     id.replace('/', " › ")
                 };
                 let star = if st.dirty { "*" } else { "" };
-                format!("{star}{path} – My TXT")
+                format!("{star}{path} – Ward's TXT")
             }
-            None => "My TXT".to_string(),
+            None => "Ward's TXT".to_string(),
         };
         self.window.set_title(Some(&title));
     }
@@ -4612,7 +4612,7 @@ impl Ui {
     /// Shows the help (HELP.md) in its own window.
     fn show_help(self: &Rc<Self>) {
         let win = gtk::Window::builder()
-            .title("My TXT Help")
+            .title("Ward's TXT Help")
             .transient_for(&self.window)
             .default_width(680)
             .default_height(720)
@@ -5001,7 +5001,7 @@ impl Ui {
                     match result {
                         Ok(()) => {
                             status.set_text(&format!(
-                                "Updated to {}. Close and reopen My TXT to start using it.",
+                                "Updated to {}. Close and reopen Ward's TXT to start using it.",
                                 release.tag
                             ));
                             button.set_visible(false);

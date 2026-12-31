@@ -35,7 +35,7 @@ if [ -z "${MYTXT_KEYSTORE:-}" ]; then
     MYTXT_KEYSTORE=build/test.keystore
     MYTXT_KEYSTORE_PASS=mytxt-test
     [ -f "$MYTXT_KEYSTORE" ] || keytool -genkeypair -keystore "$MYTXT_KEYSTORE" -storepass "$MYTXT_KEYSTORE_PASS" \
-        -alias mytxt -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=My TXT test"
+        -alias mytxt -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=Ward's TXT test"
 fi
 export MYTXT_KEYSTORE_PASS
 apksigner sign --ks "$MYTXT_KEYSTORE" --ks-pass env:MYTXT_KEYSTORE_PASS --out "$APK" build/aligned.apk

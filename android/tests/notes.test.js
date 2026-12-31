@@ -133,5 +133,5 @@ test("the version shown in the app is the version of the app", () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
   const version = /android:versionName="([^"]+)"/.exec(read("AndroidManifest.xml"))[1];
   assert.ok(read("assets/index.html").includes(`<div class="version">Version ${version}</div>`));
-  assert.ok(read("assets/index.html").includes(`My TXT for Android ${version}`));
+  assert.ok(read("assets/index.html").includes(`Ward's TXT for Android ${version}`));
 });

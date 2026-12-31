@@ -1,7 +1,7 @@
 //! "Check for updates": looks at the newest release on GitHub, downloads its .deb
 //! and installs it with your password (through pkexec, which shows the password box).
 //!
-//! Network work is done by the `curl` program, so My TXT needs no web code of its own.
+//! Network work is done by the `curl` program, so Ward's TXT needs no web code of its own.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -208,7 +208,7 @@ fn curl(args: &[&str]) -> io::Result<Vec<u8>> {
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if err.contains("404") {
-            Err(io::Error::other("Couldn't find My TXT on GitHub (is the repository public?)"))
+            Err(io::Error::other("Couldn't find Ward's TXT on GitHub (is the repository public?)"))
         } else {
             Err(io::Error::other(format!("Could not reach GitHub: {err}")))
         }

@@ -1,12 +1,14 @@
-# My TXT Help
+# Ward's TXT Help
 
-My TXT is a plain-text notes editor. Every page is a .txt file in your notes folder (~/MyTXT), so your notes stay readable in any other editor too.
+Ward's TXT is a plain-text notes editor. Every page is a .txt file in your notes folder (~/MyTXT), so your notes stay readable in any other editor too.
+
+Ward's TXT was called My TXT before version 0.5.23. Your notes folder is still MyTXT and the command is still my-txt, so nothing you already have needs to move.
 
 Open this help at any time with the Help button in the toolbar or F1.
 
-## Support My TXT
+## Support Ward's TXT
 
-My TXT is free. If it is useful to you, you can buy me a coffee at https://ko-fi.com/futureflow
+Ward's TXT is free. If it is useful to you, you can buy me a coffee at https://ko-fi.com/futureflow
 The heart Donate button in the toolbar opens that page in your web browser.
 
 ## The window
@@ -19,7 +21,7 @@ The heart Donate button in the toolbar opens that page in your web browser.
 
 ## Pages
 
-- The first page is called Home. It is made for you the first time My TXT starts.
+- The first page is called Home. It is made for you the first time Ward's TXT starts.
 - New page: click the + button, type a name, and press Enter or Create. This makes a top-level page.
 - Each page is saved as Name.txt in ~/MyTXT. A page's sub-pages are kept in a folder with the same name beside it, for example:
   ~/MyTXT/Recipes.txt
@@ -34,12 +36,12 @@ The heart Donate button in the toolbar opens that page in your web browser.
 You can open and edit any text file on your computer, not just the pages in ~/MyTXT.
 
 - Open file button (the folder icon) or Ctrl+O: pick a file. The list shows Text files; choose All files in the list to see every file.
-- From your file manager: right-click a .txt file and choose Open With, then My TXT. If My TXT is already open, the file opens in the same window.
+- From your file manager: right-click a .txt file and choose Open With, then Ward's TXT. If Ward's TXT is already open, the file opens in the same window.
 - From a terminal: my-txt path/to/file.txt
 - The file is edited where it is, and it saves by itself like a page. The title bar shows its name and folder.
 - Tabs: every file you open gets a tab above the text, with its name. It stays there while you click pages in the list, so you can go back to it with one click. Point at a tab to see where the file is.
-- Close a file with the × on its tab, or Ctrl+W while you are editing it. It is saved first. Closing only takes it out of My TXT; the file stays on your computer.
-- The tabs are remembered: files still open when you close My TXT have their tabs back next time (a file that was moved or deleted is left out).
+- Close a file with the × on its tab, or Ctrl+W while you are editing it. It is saved first. Closing only takes it out of Ward's TXT; the file stays on your computer.
+- The tabs are remembered: files still open when you close Ward's TXT have their tabs back next time (a file that was moved or deleted is left out).
 - A .txt file inside your notes folder opens as that page.
 - Files written by older programs (Latin-1 text, or with a byte order mark) open correctly and are saved back the same way, so letters like é are kept. This works for pages in your notes folder too. If you type something Latin-1 has no letter for, such as an emoji, the file is saved as UTF-8 instead.
 - A file you don't have permission to change opens read-only. Pictures and other files that are not plain text are not opened.
@@ -55,9 +57,9 @@ Import copies .txt files and Word documents (.docx) into your notes, each as a p
 - Pick the page they go under. Type in the Find a page box to shorten the list. Top of the list puts them beside your top-level pages instead. If you import again straight away, the same heading is already picked. The line above the buttons shows where they will go.
 - Click Import. The first new page opens. If something needs your attention, a message says so. Files that were not imported come first in it, each with the reason.
 - Your original files are not changed or moved. The pages are copies, so later changes to one don't change the other. To edit a file where it is instead, use Open file.
-- Import never replaces a page. If the name is already used there, the new page gets a number, such as List (2), and My TXT tells you.
+- Import never replaces a page. If the name is already used there, the new page gets a number, such as List (2), and Ward's TXT tells you.
 - A page name can't contain [ ] or \, or start with a dot, so those are changed: list [old].txt becomes list (old).
-- Pictures and other files that are not plain text are not imported, and My TXT tells you which. Folders are not imported either: go into the folder and select the files there.
+- Pictures and other files that are not plain text are not imported, and Ward's TXT tells you which. Folders are not imported either: go into the folder and select the files there.
 - Pages you deleted can be brought back this way too: in the file picker press Ctrl+H to see hidden folders, and look in MyTXT, then .trash.
 
 ## Word and Google Docs documents
@@ -65,20 +67,20 @@ Import copies .txt files and Word documents (.docx) into your notes, each as a p
 Word documents (.docx) are imported the same way as .txt files (see above). This also brings in your Google Docs, with their bookmarks.
 
 - Get your files from Google Docs: in Google Drive (drive.google.com), hold Ctrl and click the documents, then right-click and choose Download. Google makes .docx files of them, packed in a .zip file. Extract the .zip file first, then import the .docx files in it.
-- Bookmarks become My TXT bookmarks. Google Docs gives bookmarks no names, so each is named after the words it stands in front of: a bookmark at the heading Oven times becomes {#Oven times}. If that name is already used, it gets a number, such as {#Oven times (2)}. Bookmarks that were given a name in Word keep it.
+- Bookmarks become Ward's TXT bookmarks. Google Docs gives bookmarks no names, so each is named after the words it stands in front of: a bookmark at the heading Oven times becomes {#Oven times}. If that name is already used, it gets a number, such as {#Oven times (2)}. Bookmarks that were given a name in Word keep it.
 - Links and cross-references to a bookmark or a heading in the same document become links here too. They show the words they had in the document.
-- Links from one document to another: links to a bookmark or heading in another document, such as in a table of contents, work once both documents are imported. You can import them together or one by one, in any order. A link whose document is not there yet keeps its words and web address, and My TXT tells you how many there are. When you import that document later, the web address becomes a link by itself.
+- Links from one document to another: links to a bookmark or heading in another document, such as in a table of contents, work once both documents are imported. You can import them together or one by one, in any order. A link whose document is not there yet keeps its words and web address, and Ward's TXT tells you how many there are. When you import that document later, the web address becomes a link by itself.
 - Pages that you imported with an older version and that still show web addresses are put right the next time you import something.
 - If you import a document and a copy of it ("Copy of …"), links go to the original.
 - A link to a whole document works if its words are the name of that document and the two are imported together.
-- My TXT keeps a list of the bookmarks it imported in the hidden file .imported-bookmarks in your notes folder. It is only used to make these links.
+- Ward's TXT keeps a list of the bookmarks it imported in the hidden file .imported-bookmarks in your notes folder. It is only used to make these links.
 - Links to web pages keep their address behind the words, in ( ).
 - Headings become titles. In Word, Google Docs, LibreOffice and ONLYOFFICE these are the lines with a heading style, such as Heading 1. Title and Heading 1 become a title, Heading 2 a heading, and Subtitle, Heading 3 and deeper ones a small heading (see Titles and headings below). A line that was only made big or bold by hand stays normal text; click in it and press Ctrl+1 to make it a title. In a table, a heading becomes normal text, because each row is one line.
 - What is kept: the text, headings, lists with their bullets and numbers, tables (one line for each row, with tabs between the cells), and footnotes (at the end of the page).
-- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as sizes, bold and colors. My TXT tells you how many pictures it left out.
+- What is left out: pictures, comments, page headers and footers, and the looks of the text, such as sizes, bold and colors. Ward's TXT tells you how many pictures it left out.
 - From LibreOffice or ONLYOFFICE: save the document as Word (.docx), then import that file. Bookmarks keep the names you gave them there, with spaces instead of underscores: Oven_times becomes {#Oven times}.
 - Old Word files (.doc), LibreOffice files (.odt) and documents with a password can't be imported. Open them in LibreOffice or Word and save them as .docx without a password first.
-- To edit a Word document as a document, use LibreOffice or Word. Open file (Ctrl+O) in My TXT is for text files only.
+- To edit a Word document as a document, use LibreOffice or Word. Open file (Ctrl+O) in Ward's TXT is for text files only.
 
 ## Titles and headings
 
@@ -109,11 +111,11 @@ Make some words bigger or smaller than the rest.
 
 ## Marks in the text
 
-Titles, sizes and bookmarks are kept in the page as marks: # in front of a title, {size 24} and {/size} around sized words, {#Name} for a bookmark, and [[ ]] around a link. My TXT keeps these marks out of sight, so you see only your words.
+Titles, sizes and bookmarks are kept in the page as marks: # in front of a title, {size 24} and {/size} around sized words, {#Name} for a bookmark, and [[ ]] around a link. Ward's TXT keeps these marks out of sight, so you see only your words.
 
 - Show marks: press Ctrl+M, or choose Title, then Show or hide marks, or use the Show marks switch in Settings. The # and size marks then show small and gray and bookmarks show in orange, so you can change or delete them. Links show their [[ ]]. Press Ctrl+M again to hide them.
 - While they are out of sight, Backspace and Delete skip the marks, so you can't break one by accident. Deleting a whole line deletes its marks too, and deleting all the words of a link deletes the link. What you type beside a link does not become part of it.
-- Copying whole lines inside My TXT keeps their titles, sizes and bookmarks. After pasting a copy of a line that has a bookmark, that bookmark is in two places; show the marks and delete one of them.
+- Copying whole lines inside Ward's TXT keeps their titles, sizes and bookmarks. After pasting a copy of a line that has a bookmark, that bookmark is in two places; show the marks and delete one of them.
 - Pasting into another program gives only the words you see. With the marks shown, they are copied as well.
 - In other programs, and in the .txt files themselves, the marks can always be seen.
 - The # shows while a title has no words yet.
@@ -131,20 +133,20 @@ Besides dragging with the mouse and Shift+click, you can select text with two cl
 
 ## Copy text by highlighting it
 
-My TXT can copy text as soon as you highlight it, so you don't need Ctrl+C. This is off until you turn it on: open Settings and switch on Copy highlighted text.
+Ward's TXT can copy text as soon as you highlight it, so you don't need Ctrl+C. This is off until you turn it on: open Settings and switch on Copy highlighted text.
 
 - Highlight text in a page or an opened file by dragging, double-clicking a word, triple-clicking a line, with Shift and the arrow keys, with Ctrl+A, or with the Ctrl and Alt clicks above. It is copied when you let go, and the message line says how many characters were copied.
 - Paste it anywhere with Ctrl+V.
 - Each time you highlight something, it replaces what you copied before. To paste over some text, don't highlight that text first, because that copies it. Instead, delete the old text, then copy the new text and paste it. Or turn the setting off while you do it.
 - Blank text (only spaces or empty lines) is not copied, so a slip of the mouse doesn't lose what you copied before.
-- Words that My TXT highlights itself, such as a search result, are not copied. Select All in the right-click menu isn't either; use Ctrl+A.
+- Words that Ward's TXT highlights itself, such as a search result, are not copied. Select All in the right-click menu isn't either; use Ctrl+A.
 - Ctrl+C and Ctrl+X work as usual, whether the setting is on or off.
 
 ## Links and sub-pages
 
 - A link to another page is written in the text as [[Page name]]. Links are shown in blue and underlined, and the [[ ]] is out of sight (see Marks in the text above).
-- Add link (Ctrl+L): type a sub-page name and My TXT puts [[name]] at the cursor and makes the sub-page. You can also just type [[name]] yourself.
-- Click a link to open that page. My TXT looks for, in order: a sub-page of this page with that name, a page beside this one, a top-level page. If none exists, it makes a new sub-page.
+- Add link (Ctrl+L): type a sub-page name and Ward's TXT puts [[name]] at the cursor and makes the sub-page. You can also just type [[name]] yourself.
+- Click a link to open that page. Ward's TXT looks for, in order: a sub-page of this page with that name, a page beside this one, a top-level page. If none exists, it makes a new sub-page.
 - Back (Alt+Left) returns to the page you came from. It remembers the last 50 pages.
 
 ## Bookmarks
@@ -170,12 +172,12 @@ A bookmark marks one place in a page, so a link can take you straight to that pl
 
 ## If another program changes the same page
 
-You can have a page (or an opened file) in My TXT and change it in another program too. My TXT checks the file before every save and never replaces the other program's text without asking.
+You can have a page (or an opened file) in Ward's TXT and change it in another program too. Ward's TXT checks the file before every save and never replaces the other program's text without asking.
 
-- Nothing unsaved in My TXT: when you come back to the My TXT window, it shows the new text by itself and says so in the message line.
-- Unsaved typing in My TXT: a question appears, and your newest typing is not saved until you choose.
-  - Keep my text: saves what you typed in My TXT.
-  - Use the other text: shows the file as the other program left it. My TXT saves while you type, so if some of your typing was saved before the other program made its change, that part is in the other text too.
+- Nothing unsaved in Ward's TXT: when you come back to the Ward's TXT window, it shows the new text by itself and says so in the message line.
+- Unsaved typing in Ward's TXT: a question appears, and your newest typing is not saved until you choose.
+  - Keep my text: saves what you typed in Ward's TXT.
+  - Use the other text: shows the file as the other program left it. Ward's TXT saves while you type, so if some of your typing was saved before the other program made its change, that part is in the other text too.
   - Not now (or Escape): goes back to the page without saving. You are asked again the next time it tries to save.
 - The text you don't keep is put in ~/MyTXT/.trash, in a folder named by date and time, so you can still get it back. This is also where it goes for files outside your notes folder.
 - If the question appears when you close the window or open another page, choose first, then close or open again.
@@ -213,17 +215,17 @@ Use the Page button, or right-click a page in the list. Find and replace, Import
 
 - Rename page (F2): its sub-pages move with it, and every [[link]] to it in your other pages is changed to the new name.
 - Delete page: deletes the page and all its sub-pages, after asking. They are moved to the hidden .trash folder in your notes folder (~/MyTXT/.trash), in a folder named by date and time, so you can get them back by moving the files back by hand.
-- Empty trash: deletes everything in the .trash folder for good, after asking. The question says how many files there are, and you can't get them back from the trash afterwards. The trash holds pages you deleted and texts you chose not to keep; your other pages are not touched. If a file from the trash is open in a tab, its tab is closed first. My TXT never empties the trash by itself.
+- Empty trash: deletes everything in the .trash folder for good, after asking. The question says how many files there are, and you can't get them back from the trash afterwards. The trash holds pages you deleted and texts you chose not to keep; your other pages are not touched. If a file from the trash is open in a tab, its tab is closed first. Ward's TXT never empties the trash by itself.
 
 ## Backups
 
-My TXT makes a backup of all your notes by itself, on every day they have changed. You don't have to do anything for it. To see your backups, click the Page button, then Backups, or open Settings and click Backups.
+Ward's TXT makes a backup of all your notes by itself, on every day they have changed. You don't have to do anything for it. To see your backups, click the Page button, then Backups, or open Settings and click Backups.
 
-- When: a few seconds after you start My TXT, and while it stays open it looks again every 10 minutes. There is at most one automatic backup a day, and none if nothing changed since the last one. So it holds your notes as they were when you started that day; what you type later is in the next one.
+- When: a few seconds after you start Ward's TXT, and while it stays open it looks again every 10 minutes. There is at most one automatic backup a day, and none if nothing changed since the last one. So it holds your notes as they were when you started that day; what you type later is in the next one.
 - Back up now makes one straight away, for example before a big change. If your notes are the same as in the newest backup, it makes no second copy and says that they are already backed up.
 - Kept in: the folder MyTXT-backups in your home folder, beside MyTXT. It is not inside MyTXT, so your backups don't go to your phone with your notes. Open folder shows it.
-- Each backup is one .zip file named by its date and time, such as MyTXT 2026-12-28 16.30.05.zip. It holds all your pages as ordinary .txt files, so you can open it without My TXT too. Each one is checked right after it is made.
-- Extra copy: click Choose folder and pick a folder on another drive. My TXT makes a folder MyTXT-backups there and copies each new backup to it. This way your notes are safe if the drive in your computer breaks. If the other drive is not connected, nothing goes wrong: the newest backup is copied within 10 minutes after the drive is there again, or the next time you start My TXT. Stop extra copies ends this; the copies already made stay.
+- Each backup is one .zip file named by its date and time, such as MyTXT 2026-12-28 16.30.05.zip. It holds all your pages as ordinary .txt files, so you can open it without Ward's TXT too. Each one is checked right after it is made.
+- Extra copy: click Choose folder and pick a folder on another drive. Ward's TXT makes a folder MyTXT-backups there and copies each new backup to it. This way your notes are safe if the drive in your computer breaks. If the other drive is not connected, nothing goes wrong: the newest backup is copied within 10 minutes after the drive is there again, or the next time you start Ward's TXT. Stop extra copies ends this; the copies already made stay.
 - Delete old backups: you choose how many are kept. Keep the newest is the number of newest backups that stay, from 1 to 999. One a month for keeps the last backup of each month as well, for that many months, so you can go back further; set it to 0 if you don't want that. To begin with these are 14 and 12, which is 25 backups at most.
 - Older ones than that are deleted when the next backup is made, not while you are changing the numbers. The same numbers count for the extra copy. Other files in the folders are never touched.
 - Switch Delete old backups off to keep every backup until you delete it yourself. To keep just one of them for good, copy it to another folder.
@@ -233,14 +235,14 @@ My TXT makes a backup of all your notes by itself, on every day they have change
 Get everything back:
 
 - In the Backups window, click Restore beside the backup you want, then Restore. All your notes are then as they were at that time.
-- This replaces every page. My TXT first makes a backup of your notes as they are now, and moves those pages to the trash, so you can change your mind.
+- This replaces every page. Ward's TXT first makes a backup of your notes as they are now, and moves those pages to the trash, so you can change your mind.
 
 Get one page back:
 
 - In the Backups window, click Open folder and open the .zip file. Take the page's .txt file out of it, for example by dragging it to your desktop.
-- In My TXT choose Page, then Import files (Ctrl+I), and pick that file. If you still have a page with that name, the old one is put beside it as Name (2).
+- In Ward's TXT choose Page, then Import files (Ctrl+I), and pick that file. If you still have a page with that name, the old one is put beside it as Name (2).
 
-On a new computer: install My TXT, connect the drive with the extra copies, and choose that folder with Choose folder. The backups on it show in the list, and you can click Restore.
+On a new computer: install Ward's TXT, connect the drive with the extra copies, and choose that folder with Choose folder. The backups on it show in the list, and you can click Restore.
 
 ## Spell check
 
@@ -248,7 +250,7 @@ On a new computer: install My TXT, connect the drive with the extra copies, and 
 - Right-click an underlined word to pick a suggestion, or choose Add to dictionary.
 - Your added words are kept in ~/.config/my-txt/words.txt, one word per line, which you can edit.
 - Words inside [[links]], {#bookmarks} and {size 24} marks, web addresses and words with numbers are not checked.
-- Settings has a Spell check switch and a Spelling language list. My TXT uses the same Hunspell dictionaries as LibreOffice and Firefox. To add a language, install its package, for example: sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
+- Settings has a Spell check switch and a Spelling language list. Ward's TXT uses the same Hunspell dictionaries as LibreOffice and Firefox. To add a language, install its package, for example: sudo apt install hunspell-en-gb hunspell-de-de hunspell-fr
 
 ## Settings
 
@@ -270,7 +272,7 @@ Open Settings with the gear button or Ctrl+, (Escape closes it). Changes take ef
 
 ## Read your notes on an Android phone
 
-There is a separate My TXT app for Android phones (Android 7 or newer). It shows your notes with working links and bookmarks. It only reads: nothing on the phone can change a note.
+There is a separate Ward's TXT app for Android phones (Android 7 or newer). It shows your notes with working links and bookmarks. It only reads: nothing on the phone can change a note.
 
 - Install it: open the my-txt-viewer .apk file on the phone. Android asks you to allow installing apps from the place you opened it in.
 - Get your notes onto the phone with Phone sync (see below).
@@ -283,17 +285,17 @@ There is a separate My TXT app for Android phones (Android 7 or newer). It shows
 
 ## Phone sync
 
-Phone sync brings your notes to the My TXT app on your phone by itself, over your own Wi-Fi. It needs version 0.2.0 or newer of the phone app. It is off until you switch it on.
+Phone sync brings your notes to the Ward's TXT app on your phone by itself, over your own Wi-Fi. It needs version 0.2.0 or newer of the phone app. It is off until you switch it on.
 
 Set it up once:
 
 - On the computer, click the Page button, then Phone sync, or open Settings and click Phone sync. Switch on Sync with my phone. The window shows a connection code.
-- On the phone, open My TXT, tap Connect to my computer, type the code and tap Connect. Small letters are fine and the dashes come by themselves.
+- On the phone, open Ward's TXT, tap Connect to my computer, type the code and tap Connect. Small letters are fine and the dashes come by themselves.
 
 From then on:
 
-- The phone gets your newest notes each time you open My TXT on it. Only pages that changed are sent, so it is quick. While the app stays open it doesn't look again by itself; to update your notes then, tap ⋮, then Sync now. The ⋮ menu on the phone says this too, under the time of the last sync.
-- The phone has to be on the same network (Wi-Fi) as the computer, and My TXT has to be open on the computer. When it isn't, the phone shows your notes as they were at the last sync.
+- The phone gets your newest notes each time you open Ward's TXT on it. Only pages that changed are sent, so it is quick. While the app stays open it doesn't look again by itself; to update your notes then, tap ⋮, then Sync now. The ⋮ menu on the phone says this too, under the time of the last sync.
+- The phone has to be on the same network (Wi-Fi) as the computer, and Ward's TXT has to be open on the computer. When it isn't, the phone shows your notes as they were at the last sync.
 - Pages you rename or delete on the computer are renamed or deleted on the phone too. If the connection breaks off halfway, the phone keeps the notes it had.
 - It goes one way, from the computer to the phone. The phone can't change your notes.
 - Last sync in the Phone sync window says when a phone last got your notes, and the message line says so when it happens.
@@ -316,7 +318,7 @@ Without Wi-Fi: you can also copy the whole MyTXT folder from your home folder to
 ## Updates
 
 - Settings, then Check for updates, looks for a newer version on GitHub (https://github.com/Triqstr/my-txt/releases).
-- If one is found, click Install. It downloads the new .deb and a box asks for your password to install it. Close and reopen My TXT to start using the new version.
+- If one is found, click Install. It downloads the new .deb and a box asks for your password to install it. Close and reopen Ward's TXT to start using the new version.
 - Get test versions: also offers test versions (like 0.4.1-beta.1) before they are finished. Leave it off unless you want to help try new features. Testers move on to the finished version automatically when it comes out.
 
 ## Where your files are
@@ -327,7 +329,7 @@ Without Wi-Fi: you can also copy the whole MyTXT folder from your home folder to
 - Settings: ~/.config/my-txt/settings.conf
 - Your dictionary words: ~/.config/my-txt/words.txt
 - The connection code for your phone: ~/.config/my-txt/phone-code
-- Uninstalling My TXT (sudo apt remove my-txt) keeps your notes, backups and settings.
+- Uninstalling Ward's TXT (sudo apt remove my-txt) keeps your notes, backups and settings.
 
 ## Keys
 

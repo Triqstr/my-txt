@@ -1,8 +1,8 @@
 [package]
 name = "my-txt"
-version = "0.5.22"
+version = "0.5.23"
 edition = "2021"
-description = "My TXT: a plain-text notes editor with linked sub-pages"
+description = "Ward's TXT: a plain-text notes editor with linked sub-pages"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Triqstr/my-txt"
 
@@ -36,7 +36,7 @@ copyright = "John L. Ward"
 section = "editors"
 priority = "optional"
 extended-description = """\
-My TXT is a plain-text notes editor. Every page is a .txt file, and pages \
+Ward's TXT is a plain-text notes editor. Every page is a .txt file, and pages \
 can have sub-pages, linked with [[Page name]]. It has bookmarks you can \
 link to from any page, titles and text sizes, search, find and replace, autosave, \
 automatic backups, \

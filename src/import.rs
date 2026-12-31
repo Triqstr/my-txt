@@ -1,5 +1,5 @@
 //! Importing files as pages: plain text files as they are, and Word documents
-//! (.docx, which Google Docs can make) with their headings, bookmarks and links turned into My TXT's.
+//! (.docx, which Google Docs can make) with their headings, bookmarks and links turned into those of Ward's TXT.
 //!
 //! Bookmarks in a document have hidden names. In a page a bookmark needs a name you can
 //! read, so it is named after the words it stands in front of: a bookmark at the heading
@@ -23,13 +23,13 @@ pub struct Imported {
     pub id: String,
     /// True if the page is numbered, such as "List (2)", because "List" was taken.
     pub numbered: bool,
-    /// How many bookmarks of a Word document were turned into My TXT bookmarks.
+    /// How many bookmarks of a Word document were turned into Ward's TXT bookmarks.
     pub bookmarks: usize,
-    /// How many links of a Word document were turned into My TXT links.
+    /// How many links of a Word document were turned into Ward's TXT links.
     pub links: usize,
     /// How many pictures of a Word document were left out.
     pub pictures: usize,
-    /// How many links to places in documents could not be turned into My TXT links.
+    /// How many links to places in documents could not be turned into Ward's TXT links.
     pub lost_links: usize,
 }
 
@@ -111,7 +111,7 @@ impl Notebook {
         }
         // The pages are saved. Without this list, only links that are made later get harder.
         if let Err(e) = self.remember_places(&names) {
-            eprintln!("My TXT: could not write {PLACES_FILE}: {e}");
+            eprintln!("Ward's TXT: could not write {PLACES_FILE}: {e}");
         }
         out
     }
@@ -235,7 +235,7 @@ impl Notebook {
 }
 
 /// The hidden file in the notes folder that says which Google Docs bookmark became which
-/// My TXT bookmark. A line is the code from Google Docs, a tab and the name.
+/// Ward's TXT bookmark. A line is the code from Google Docs, a tab and the name.
 const PLACES_FILE: &str = ".imported-bookmarks";
 
 /// The address of a Google document in the text of a page. Positions count bytes.
@@ -435,7 +435,7 @@ impl Names {
         names.get(raw).or_else(|| names.iter().find(|(m, _)| key(m) == key(raw)).map(|(_, name)| name))
     }
 
-    /// What a link becomes: the name inside `[[ ]]`. `None` if it can't be a My TXT link.
+    /// What a link becomes: the name inside `[[ ]]`. `None` if it can't be a Ward's TXT link.
     fn link(&self, number: usize, text: &str, target: &Target) -> Option<String> {
         match target {
             Target::Place(raw) => self.place(number, raw).map(|n| bookmarks::link_name(n)),
