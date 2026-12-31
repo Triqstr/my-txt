@@ -138,6 +138,9 @@ To build it on Debian or Ubuntu, without Android Studio:
     sudo apt install default-jdk-headless aapt dalvik-exchange zipalign apksigner android-sdk-platform-23
     android/build.sh    # makes android/build/my-txt-viewer-<version>.apk
 
+If Google's Android tools are in `~/Android/Sdk`, the script uses those, and
+`default-jdk-headless` is the only package you need.
+
 To test it on the computer:
 
     sudo apt install nodejs default-jdk-headless libandroid-json-java

@@ -1,3 +1,5 @@
 /target
 /android/build
 *.keystore
+*.jks
+*.p12
